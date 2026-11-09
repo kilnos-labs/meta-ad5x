@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Hunter Laux <hunterlaux@gmail.com>
 Date: Sun, 8 Nov 2026 16:17:42 -0700
-Subject: [PATCH 35/47] MIPS: dts: ingenic: ad5x: Add the eMMC
+Subject: [PATCH 36/49] MIPS: dts: ingenic: ad5x: Add the eMMC
 
 The printer boots from an 8-bit eMMC on MSC0. Run it at 25 MHz for now,
 the rate the stock firmware uses.

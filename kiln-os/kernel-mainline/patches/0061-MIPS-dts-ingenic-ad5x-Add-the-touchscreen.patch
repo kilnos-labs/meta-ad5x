@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Hunter Laux <hunterlaux@gmail.com>
 Date: Mon, 9 Nov 2026 10:04:54 -0700
-Subject: [PATCH 60/68] MIPS: dts: ingenic: ad5x: Add the touchscreen
+Subject: [PATCH 61/74] MIPS: dts: ingenic: ad5x: Add the touchscreen
 
 The display has a resistive touchscreen on a TSC2007 at address 0x48 of
 I2C0 (PC00, PC01), pen down on PC07. Describe it with the plate

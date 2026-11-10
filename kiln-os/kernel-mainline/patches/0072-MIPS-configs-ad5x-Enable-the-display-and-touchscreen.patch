@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Hunter Laux <hunterlaux@gmail.com>
 Date: Mon, 9 Nov 2026 10:04:54 -0700
-Subject: [PATCH 67/68] MIPS: configs: ad5x: Enable the display and touchscreen
+Subject: [PATCH 72/74] MIPS: configs: ad5x: Enable the display and touchscreen
 
 The DPU and its LVDS PHY, the panel and its backlight, fbdev emulation
 with /dev/fb0 (the printer's user interface draws there), and the

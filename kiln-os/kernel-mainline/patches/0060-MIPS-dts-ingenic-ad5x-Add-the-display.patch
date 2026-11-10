@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Hunter Laux <hunterlaux@gmail.com>
 Date: Mon, 9 Nov 2026 10:04:54 -0700
-Subject: [PATCH 59/68] MIPS: dts: ingenic: ad5x: Add the display
+Subject: [PATCH 60/74] MIPS: dts: ingenic: ad5x: Add the display
 
 The Adventurer 5X has a 7" 800x480 LVDS panel on the DPU's LVDS PHY,
 VESA 24-bit mapping, with its backlight switched by PC14. Describe them,

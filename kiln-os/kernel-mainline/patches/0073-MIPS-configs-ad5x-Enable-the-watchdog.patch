@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Hunter Laux <hunterlaux@gmail.com>
 Date: Mon, 9 Nov 2026 13:53:23 -0700
-Subject: [PATCH 68/68] MIPS: configs: ad5x: Enable the watchdog
+Subject: [PATCH 73/74] MIPS: configs: ad5x: Enable the watchdog
 
 The watchdog driver restarts the board; without it reboot hangs.
 ---

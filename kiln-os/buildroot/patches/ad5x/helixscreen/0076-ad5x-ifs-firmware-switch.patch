@@ -43,29 +43,12 @@ generated ui_xml/translations/en.xml are left out; the next patch moves
 this screen onto Kiln's API and adds the strings to translations/*.yml.
 
 Upstream: not applicable (AD5X OS specific)
+
 ---
- include/ad5x_ifs_firmware_view.h              |  79 +++
- include/ui_panel_settings.h                   |   2 +
- include/ui_settings_ad5x_ifs_firmware.h       | 197 +++++++
- src/api/moonraker_discovery_sequence.cpp      |   9 +
- src/application/discovery_steps.cpp           |  14 +-
- src/ui/ad5x_ifs_firmware_view.cpp             | 179 ++++++
- src/ui/settings/ui_panel_settings.cpp         |  11 +
- src/ui/ui_settings_ad5x_ifs_firmware.cpp      | 523 ++++++++++++++++++
- tests/unit/test_ad5x_ifs_firmware.cpp         | 211 +++++++
- ui_xml/settings_ad5x_ifs_firmware_overlay.xml |  73 +++
- ui_xml/settings_hardware_overlay.xml          |   6 +
- 11 files changed, 1303 insertions(+), 1 deletion(-)
- create mode 100644 include/ad5x_ifs_firmware_view.h
- create mode 100644 include/ui_settings_ad5x_ifs_firmware.h
- create mode 100644 src/ui/ad5x_ifs_firmware_view.cpp
- create mode 100644 src/ui/ui_settings_ad5x_ifs_firmware.cpp
- create mode 100644 tests/unit/test_ad5x_ifs_firmware.cpp
- create mode 100644 ui_xml/settings_ad5x_ifs_firmware_overlay.xml
 
 diff --git a/include/ad5x_ifs_firmware_view.h b/include/ad5x_ifs_firmware_view.h
 new file mode 100644
-index 0000000000..9ac3a53ff2
+index 00000000..9ac3a53f
 --- /dev/null
 +++ b/include/ad5x_ifs_firmware_view.h
 @@ -0,0 +1,79 @@
@@ -149,7 +132,7 @@ index 0000000000..9ac3a53ff2
 +
 +} // namespace helix::ad5x_ifs_firmware
 diff --git a/include/ui_panel_settings.h b/include/ui_panel_settings.h
-index 191974706a..39fa0a48ca 100644
+index 19197470..39fa0a48 100644
 --- a/include/ui_panel_settings.h
 +++ b/include/ui_panel_settings.h
 @@ -167,6 +167,8 @@ class SettingsPanel : public PanelBase {
@@ -163,7 +146,7 @@ index 191974706a..39fa0a48ca 100644
      // refreshed by refresh_status_lines().
 diff --git a/include/ui_settings_ad5x_ifs_firmware.h b/include/ui_settings_ad5x_ifs_firmware.h
 new file mode 100644
-index 0000000000..d965febcf7
+index 00000000..d965febc
 --- /dev/null
 +++ b/include/ui_settings_ad5x_ifs_firmware.h
 @@ -0,0 +1,197 @@
@@ -365,7 +348,7 @@ index 0000000000..d965febcf7
 +
 +} // namespace helix::settings
 diff --git a/src/api/moonraker_discovery_sequence.cpp b/src/api/moonraker_discovery_sequence.cpp
-index 6f47268ed1..b71ef57670 100644
+index b2faf08a..d1deeb24 100644
 --- a/src/api/moonraker_discovery_sequence.cpp
 +++ b/src/api/moonraker_discovery_sequence.cpp
 @@ -1645,6 +1645,15 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
@@ -385,7 +368,7 @@ index 6f47268ed1..b71ef57670 100644
      // auto_refill, refill_match, refill_backups and refill_notice, which the
      // Settings screen and the "No backup spool" pop-up read; `ifs_materials`
 diff --git a/src/application/discovery_steps.cpp b/src/application/discovery_steps.cpp
-index f63ee0b729..d1931153ff 100644
+index 8e14f8bc..e9cd66b1 100644
 --- a/src/application/discovery_steps.cpp
 +++ b/src/application/discovery_steps.cpp
 @@ -10,6 +10,7 @@
@@ -393,10 +376,10 @@ index f63ee0b729..d1931153ff 100644
  #include "ui_panel_calibration_zoffset.h"
  #include "ui_settings_about.h"
 +#include "ui_settings_ad5x_ifs_firmware.h"
- #include "ui_settings_ad5x_log.h"
  #include "ui_settings_ad5x_refill.h"
- #include "ui_wizard.h"
-@@ -18,6 +19,7 @@
+ #include "ui_settings_ad5x_log.h"
+ #include "ui_settings_ad5x_nozzle_guard.h"
+@@ -19,6 +20,7 @@
  #include "config.h"
  #include "core/update_queue.h"
  #include "filament_temperature_source.h"
@@ -404,7 +387,7 @@ index f63ee0b729..d1931153ff 100644
  #include "hardware_setup_prompter.h"
  #include "hardware_validator.h"
  #include "nozzle_size.h"
-@@ -93,7 +95,17 @@ void validate_hardware_step(DiscoveryContext& ctx) {
+@@ -94,7 +96,17 @@ void validate_hardware_step(DiscoveryContext& ctx) {
      auto validation_result = validator.validate(Config::get_instance(), ctx.hw);
      get_printer_state().hardware_validation_state().set_hardware_validation_result(
          validation_result);
@@ -425,7 +408,7 @@ index f63ee0b729..d1931153ff 100644
  }
 diff --git a/src/ui/ad5x_ifs_firmware_view.cpp b/src/ui/ad5x_ifs_firmware_view.cpp
 new file mode 100644
-index 0000000000..dd78cbd4f6
+index 00000000..dd78cbd4
 --- /dev/null
 +++ b/src/ui/ad5x_ifs_firmware_view.cpp
 @@ -0,0 +1,179 @@
@@ -609,7 +592,7 @@ index 0000000000..dd78cbd4f6
 +
 +} // namespace helix::ad5x_ifs_firmware
 diff --git a/src/ui/settings/ui_panel_settings.cpp b/src/ui/settings/ui_panel_settings.cpp
-index 3675cd1e34..0ce07700c2 100644
+index 109f25c5..838b44b3 100644
 --- a/src/ui/settings/ui_panel_settings.cpp
 +++ b/src/ui/settings/ui_panel_settings.cpp
 @@ -14,6 +14,7 @@
@@ -620,7 +603,7 @@ index 3675cd1e34..0ce07700c2 100644
  #include "ui_settings_ad5x_plugins.h"
  #include "ui_settings_ad5x_refill.h"
  #include "ui_settings_ad5x_soak.h"
-@@ -187,6 +188,10 @@ void SettingsPanel::init_subjects() {
+@@ -188,6 +189,10 @@ void SettingsPanel::init_subjects() {
      UI_MANAGED_SUBJECT_INT(show_ad5x_refill_subject_, 0, "settings_show_ad5x_refill", subjects_);
      // The Filament Auto-Refill row's line (ad5x_refill_summary) follows the `ifs` object
      helix::ad5x_refill::model().init_subjects();
@@ -631,7 +614,7 @@ index 3675cd1e34..0ce07700c2 100644
  
      // Live status line under each stateful root row; refresh_status_lines()
      // fills these in, first from setup() and then on every return to the root.
-@@ -290,6 +295,11 @@ void SettingsPanel::refresh_status_lines() {
+@@ -292,6 +297,11 @@ void SettingsPanel::refresh_status_lines() {
      if (has_refill) {
          helix::ad5x_refill::model().start();
      }
@@ -640,10 +623,10 @@ index 3675cd1e34..0ce07700c2 100644
 +    if (has_ifs_firmware) {
 +        helix::ad5x_ifs_firmware::model().start();
 +    }
- 
      // Formatted here rather than once at init, so it is in the language of the
      // latest return to the settings root.
-@@ -514,6 +524,7 @@ void register_settings_panel_callbacks() {
+     lv_subject_set_string(&settings_status_display_subject_,
+@@ -521,6 +531,7 @@ void register_settings_panel_callbacks() {
          {"on_ad5x_nozzle_clicked", [](lv_event_t*) { helix::ui::Ad5xNozzleModal::show_owned(); }},
          {"on_ad5x_purge_clicked",
           [](lv_event_t*) { get_global_settings_panel().handle_ad5x_purge_clicked(); }},
@@ -653,7 +636,7 @@ index 3675cd1e34..0ce07700c2 100644
          {"on_restart_later_clicked",
 diff --git a/src/ui/ui_settings_ad5x_ifs_firmware.cpp b/src/ui/ui_settings_ad5x_ifs_firmware.cpp
 new file mode 100644
-index 0000000000..b9d6376b50
+index 00000000..b9d6376b
 --- /dev/null
 +++ b/src/ui/ui_settings_ad5x_ifs_firmware.cpp
 @@ -0,0 +1,523 @@
@@ -1182,7 +1165,7 @@ index 0000000000..b9d6376b50
 +} // namespace helix::settings
 diff --git a/tests/unit/test_ad5x_ifs_firmware.cpp b/tests/unit/test_ad5x_ifs_firmware.cpp
 new file mode 100644
-index 0000000000..0b2f81851c
+index 00000000..0b2f8185
 --- /dev/null
 +++ b/tests/unit/test_ad5x_ifs_firmware.cpp
 @@ -0,0 +1,211 @@
@@ -1399,7 +1382,7 @@ index 0000000000..0b2f81851c
 +}
 diff --git a/ui_xml/settings_ad5x_ifs_firmware_overlay.xml b/ui_xml/settings_ad5x_ifs_firmware_overlay.xml
 new file mode 100644
-index 0000000000..4c0d7e8e99
+index 00000000..4c0d7e8e
 --- /dev/null
 +++ b/ui_xml/settings_ad5x_ifs_firmware_overlay.xml
 @@ -0,0 +1,73 @@
@@ -1477,10 +1460,10 @@ index 0000000000..4c0d7e8e99
 +  </view>
 +</component>
 diff --git a/ui_xml/settings_hardware_overlay.xml b/ui_xml/settings_hardware_overlay.xml
-index 0ed1fe05a7..b9de8bc393 100644
+index 15c120df..0f9f18f6 100644
 --- a/ui_xml/settings_hardware_overlay.xml
 +++ b/ui_xml/settings_hardware_overlay.xml
-@@ -75,6 +75,12 @@
+@@ -77,6 +77,12 @@
                              subject="printer_has_led" callback="on_chamber_light_fitted_toggled">
            <bind_flag_if_eq subject="printer_has_led_object" flag="hidden" ref_value="0"/>
          </setting_toggle_row>

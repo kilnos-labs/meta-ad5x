@@ -1,3 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: djvalic <djvalic@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 06:59:32 -0400
+Subject: [PATCH] ad5x: the printer preset names no aux fan
+
+The AD5X preset gave the aux fan role to fan_generic chamber_fan. The
+AD5X has no aux part-cooling fan: that fan is the chamber's. The role is
+now empty, so no aux fan control shows for it.
 
 ---
  assets/config/presets/ad5x.json | 2 +-

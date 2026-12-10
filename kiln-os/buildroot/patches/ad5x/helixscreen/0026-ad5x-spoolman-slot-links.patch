@@ -1,3 +1,14 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: djvalic <djvalic@users.noreply.github.com>
+Date: Mon, 26 Oct 2026 16:28:42 -0400
+Subject: [PATCH] ad5x: IFS slots linked to Spoolman spools by kiln-spoolman
+
+The kiln-spoolman plugin publishes each IFS slot's Spoolman spool as the
+printer object spoolman_slots ({"slots": {"1": id or null, ...}}). The
+IFS backend subscribes to it, and a new non-null id links that slot to
+the spool through the same override save the slot editor uses;
+SpoolmanManager then fetches its remaining weight. A null id does not
+unlink, so a spool chosen on the screen is not cleared by the plugin.
 
 ---
  include/ams_backend_ad5x_ifs.h       | 14 ++++++-

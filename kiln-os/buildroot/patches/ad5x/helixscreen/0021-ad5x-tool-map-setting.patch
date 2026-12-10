@@ -1,3 +1,13 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: djvalic <djvalic@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 15:37:37 -0400
+Subject: [PATCH] ad5x: Tool to slot setting in the auto-refill settings
+
+The IFS settings get "Tool to slot": Slot per file (the file's own slot
+for each tool, T0-T3 to slots 1-4) or Auto colour (each tool uses the
+loaded slot with the same material and the nearest colour). It sends
+IFS_MAP_MODE MODE=fixed or MODE=loaded and follows the ifs object's
+map_mode.
 
 ---
  include/ui_settings_ad5x_refill.h       |  8 +++++++

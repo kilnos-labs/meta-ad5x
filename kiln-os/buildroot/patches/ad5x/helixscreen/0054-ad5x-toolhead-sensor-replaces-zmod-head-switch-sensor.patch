@@ -26,16 +26,11 @@ On Kiln OS builds (HELIX_KILN_AD5X):
 Other printers and other builds are unchanged.
 
 Upstream: not applicable (AD5X OS specific)
+
 ---
- include/config_migrations.h                 |  15 +++
- src/settings/config.cpp                     |  15 +++
- src/settings/config_migrations.cpp          | 101 +++++++++++++++
- tests/unit/test_config_kiln_head_sensor.cpp | 128 ++++++++++++++++++++
- 4 files changed, 259 insertions(+)
- create mode 100644 tests/unit/test_config_kiln_head_sensor.cpp
 
 diff --git a/include/config_migrations.h b/include/config_migrations.h
-index 62fb7815c4..d9fcd0a24e 100644
+index 62fb7815..d9fcd0a2 100644
 --- a/include/config_migrations.h
 +++ b/include/config_migrations.h
 @@ -36,4 +36,19 @@ int migrated_scroll_throw(int stored, int platform_default);
@@ -59,10 +54,10 @@ index 62fb7815c4..d9fcd0a24e 100644
 +
  } // namespace helix::config_detail
 diff --git a/src/settings/config.cpp b/src/settings/config.cpp
-index af570c86f1..df21c9d647 100644
+index 57c34958..bf835755 100644
 --- a/src/settings/config.cpp
 +++ b/src/settings/config.cpp
-@@ -1109,6 +1109,14 @@ void Config::init(const std::string& config_path, LoadPolicy policy) {
+@@ -1113,6 +1113,14 @@ void Config::init(const std::string& config_path, LoadPolicy policy) {
          config_modified = true;
      }
  
@@ -77,7 +72,7 @@ index af570c86f1..df21c9d647 100644
      // log_level intentionally NOT migrated - absence allows test_mode fallback
  
      // Ensure display section exists with defaults
-@@ -1680,6 +1688,13 @@ std::optional<json> load_preset(const std::string& preset_name, bool report_fail
+@@ -1684,6 +1692,13 @@ std::optional<json> load_preset(const std::string& preset_name, bool report_fail
          }
          return std::nullopt;
      }
@@ -92,7 +87,7 @@ index af570c86f1..df21c9d647 100644
  }
  
 diff --git a/src/settings/config_migrations.cpp b/src/settings/config_migrations.cpp
-index 3416663cab..4242f99a91 100644
+index 3416663c..4242f99a 100644
 --- a/src/settings/config_migrations.cpp
 +++ b/src/settings/config_migrations.cpp
 @@ -1719,4 +1719,105 @@ int migrated_scroll_throw(int stored, int platform_default) {
@@ -203,7 +198,7 @@ index 3416663cab..4242f99a91 100644
  } // namespace helix::config_detail
 diff --git a/tests/unit/test_config_kiln_head_sensor.cpp b/tests/unit/test_config_kiln_head_sensor.cpp
 new file mode 100644
-index 0000000000..3bc2e028d9
+index 00000000..3bc2e028
 --- /dev/null
 +++ b/tests/unit/test_config_kiln_head_sensor.cpp
 @@ -0,0 +1,128 @@

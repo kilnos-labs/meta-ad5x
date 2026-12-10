@@ -12,19 +12,11 @@ printer; Next is always allowed and the step is skipped where the other
 AD5X steps are.
 
 Upstream: not applicable (AD5X OS specific)
+
 ---
- include/ui_wizard_ad5x_setup.h         | 43 ++++++++++++++++++--
- include/wizard_step.h                  |  6 ++-
- src/settings/wizard_step.cpp           |  2 +
- src/ui/settings/ui_panel_settings.cpp  |  6 +--
- src/ui/wizard/ui_wizard_ad5x_setup.cpp | 55 +++++++++++++++++++++++++-
- src/ui/wizard/wizard_step_registry.cpp |  5 ++-
- ui_xml/wizard_ad5x_timezone.xml        | 28 +++++++++++++
- 7 files changed, 132 insertions(+), 13 deletions(-)
- create mode 100644 ui_xml/wizard_ad5x_timezone.xml
 
 diff --git a/include/ui_wizard_ad5x_setup.h b/include/ui_wizard_ad5x_setup.h
-index 9094aa45be..29cae29e26 100644
+index 9094aa45..29cae29e 100644
 --- a/include/ui_wizard_ad5x_setup.h
 +++ b/include/ui_wizard_ad5x_setup.h
 @@ -3,10 +3,13 @@
@@ -90,7 +82,7 @@ index 9094aa45be..29cae29e26 100644
 +
 +WizardAd5xTimezoneStep* get_wizard_ad5x_timezone_step();
 diff --git a/include/wizard_step.h b/include/wizard_step.h
-index 9704305729..43a510c5bc 100644
+index 97043057..43a510c5 100644
 --- a/include/wizard_step.h
 +++ b/include/wizard_step.h
 @@ -24,7 +24,9 @@ enum class StepId {
@@ -114,7 +106,7 @@ index 9704305729..43a510c5bc 100644
  // Plain data needed to decide skips — no LVGL, constructible in tests.
  struct StepContext {
 diff --git a/src/settings/wizard_step.cpp b/src/settings/wizard_step.cpp
-index 33350d7ec6..df96889905 100644
+index 33350d7e..df968899 100644
 --- a/src/settings/wizard_step.cpp
 +++ b/src/settings/wizard_step.cpp
 @@ -29,6 +29,8 @@ const char* to_string(StepId id) {
@@ -127,10 +119,10 @@ index 33350d7ec6..df96889905 100644
          return "Ad5xSelfcheck";
      case StepId::Ad5xPid:
 diff --git a/src/ui/settings/ui_panel_settings.cpp b/src/ui/settings/ui_panel_settings.cpp
-index 212408530f..5273b22056 100644
+index 0a360bc5..9715a635 100644
 --- a/src/ui/settings/ui_panel_settings.cpp
 +++ b/src/ui/settings/ui_panel_settings.cpp
-@@ -400,9 +400,9 @@ void SettingsPanel::handle_ad5x_setup_clicked() {
+@@ -401,9 +401,9 @@ void SettingsPanel::handle_ad5x_setup_clicked() {
      opts.owner_token = lifetime_.token();
      helix::ui::modal_confirm(
          lv_tr("Run Setup Wizard"),
@@ -144,7 +136,7 @@ index 212408530f..5273b22056 100644
          [this]() { helix::ad5x_setup::launch_targeted(parent_screen_); }, opts);
  }
 diff --git a/src/ui/wizard/ui_wizard_ad5x_setup.cpp b/src/ui/wizard/ui_wizard_ad5x_setup.cpp
-index 5f642ce9c9..b8c6d33301 100644
+index 5f642ce9..b8c6d333 100644
 --- a/src/ui/wizard/ui_wizard_ad5x_setup.cpp
 +++ b/src/ui/wizard/ui_wizard_ad5x_setup.cpp
 @@ -2,16 +2,20 @@
@@ -252,7 +244,7 @@ index 5f642ce9c9..b8c6d33301 100644
 +    root_ = nullptr;
 +}
 diff --git a/src/ui/wizard/wizard_step_registry.cpp b/src/ui/wizard/wizard_step_registry.cpp
-index bd3d4bbb5e..b17b94f7c9 100644
+index bd3d4bbb..b17b94f7 100644
 --- a/src/ui/wizard/wizard_step_registry.cpp
 +++ b/src/ui/wizard/wizard_step_registry.cpp
 @@ -47,8 +47,9 @@ std::vector<Step*> steps() {
@@ -269,7 +261,7 @@ index bd3d4bbb5e..b17b94f7c9 100644
      v.push_back(get_wizard_summary_step());                     // Summary
 diff --git a/ui_xml/wizard_ad5x_timezone.xml b/ui_xml/wizard_ad5x_timezone.xml
 new file mode 100644
-index 0000000000..bf9cdf2556
+index 00000000..bf9cdf25
 --- /dev/null
 +++ b/ui_xml/wizard_ad5x_timezone.xml
 @@ -0,0 +1,28 @@

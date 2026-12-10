@@ -19,31 +19,12 @@ restarts), is locked during a print and points to local.cfg when that
 sets the size. The object joins the status subscription.
 
 Upstream: not applicable (AD5X OS specific)
+
 ---
- include/ui_ad5x_nozzle.h                 | 167 ++++++++++
- include/ui_panel_settings.h              |   2 +
- include/ui_wizard.h                      |   8 +
- include/ui_wizard_ad5x_setup.h           |  90 +++++-
- include/wizard_step.h                    |  12 +-
- src/api/moonraker_discovery_sequence.cpp |   9 +
- src/settings/wizard_step.cpp             |   2 +
- src/ui/settings/ui_panel_settings.cpp    |  16 +-
- src/ui/ui_ad5x_nozzle.cpp                | 370 +++++++++++++++++++++++
- src/ui/wizard/ui_wizard.cpp              |  12 +
- src/ui/wizard/ui_wizard_ad5x_setup.cpp   | 269 +++++++++++++++-
- src/ui/wizard/wizard_step_registry.cpp   |   1 +
- ui_xml/ad5x_nozzle_modal.xml             |  55 ++++
- ui_xml/settings_panel.xml                |   6 +
- ui_xml/wizard_ad5x_nozzle.xml            |  69 +++++
- 15 files changed, 1074 insertions(+), 14 deletions(-)
- create mode 100644 include/ui_ad5x_nozzle.h
- create mode 100644 src/ui/ui_ad5x_nozzle.cpp
- create mode 100644 ui_xml/ad5x_nozzle_modal.xml
- create mode 100644 ui_xml/wizard_ad5x_nozzle.xml
 
 diff --git a/include/ui_ad5x_nozzle.h b/include/ui_ad5x_nozzle.h
 new file mode 100644
-index 0000000000..451fe764ba
+index 00000000..451fe764
 --- /dev/null
 +++ b/include/ui_ad5x_nozzle.h
 @@ -0,0 +1,167 @@
@@ -215,7 +196,7 @@ index 0000000000..451fe764ba
 +
 +} // namespace helix::ui
 diff --git a/include/ui_panel_settings.h b/include/ui_panel_settings.h
-index ea060ccfc7..772e6a4f6b 100644
+index ea060ccf..772e6a4f 100644
 --- a/include/ui_panel_settings.h
 +++ b/include/ui_panel_settings.h
 @@ -161,6 +161,8 @@ class SettingsPanel : public PanelBase {
@@ -228,7 +209,7 @@ index ea060ccfc7..772e6a4f6b 100644
      // Live status line shown under each stateful root row (settings_panel.xml),
      // refreshed by refresh_status_lines().
 diff --git a/include/ui_wizard.h b/include/ui_wizard.h
-index 4e78d8839b..d86ff4b209 100644
+index f8d1f9b8..a2776ac2 100644
 --- a/include/ui_wizard.h
 +++ b/include/ui_wizard.h
 @@ -86,6 +86,14 @@ lv_obj_t* ui_wizard_create(lv_obj_t* parent);
@@ -244,10 +225,10 @@ index 4e78d8839b..d86ff4b209 100644
 +void ui_wizard_advance();
 +
  /**
-  * Set wizard title
-  *
+  * Kiln OS: is a step change pending (a Next, a Back or a request below)?
+  */
 diff --git a/include/ui_wizard_ad5x_setup.h b/include/ui_wizard_ad5x_setup.h
-index 29cae29e26..09a2e251d9 100644
+index 29cae29e..09a2e251 100644
 --- a/include/ui_wizard_ad5x_setup.h
 +++ b/include/ui_wizard_ad5x_setup.h
 @@ -3,12 +3,13 @@
@@ -375,7 +356,7 @@ index 29cae29e26..09a2e251d9 100644
 +
 +WizardAd5xNozzleStep* get_wizard_ad5x_nozzle_step();
 diff --git a/include/wizard_step.h b/include/wizard_step.h
-index 43a510c5bc..66bbcbc7bf 100644
+index 43a510c5..66bbcbc7 100644
 --- a/include/wizard_step.h
 +++ b/include/wizard_step.h
 @@ -24,9 +24,10 @@ enum class StepId {
@@ -413,10 +394,10 @@ index 43a510c5bc..66bbcbc7bf 100644
  
  const char* to_string(StepId); // for logs/debug
 diff --git a/src/api/moonraker_discovery_sequence.cpp b/src/api/moonraker_discovery_sequence.cpp
-index ab7e789155..a5dd34fec3 100644
+index c532cf77..9aba56cc 100644
 --- a/src/api/moonraker_discovery_sequence.cpp
 +++ b/src/api/moonraker_discovery_sequence.cpp
-@@ -1585,6 +1585,15 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
+@@ -1626,6 +1626,15 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
          }
      }
  
@@ -429,11 +410,11 @@ index ab7e789155..a5dd34fec3 100644
 +        }
 +    }
 +
-     // Print start macros — only the boolean flags PrintStartCollector reads.
-     // Other variables on these macros (slicer args, profile names, etc.) are
-     // irrelevant to the start-detection logic.
+     // Kiln OS log detail (ui_settings_ad5x_log.cpp): `mode` and `until`, two
+     // small fields that change only with LOG_MODE, so the whole object.
+     {
 diff --git a/src/settings/wizard_step.cpp b/src/settings/wizard_step.cpp
-index df96889905..edf9375fff 100644
+index df968899..edf9375f 100644
 --- a/src/settings/wizard_step.cpp
 +++ b/src/settings/wizard_step.cpp
 @@ -31,6 +31,8 @@ const char* to_string(StepId id) {
@@ -446,7 +427,7 @@ index df96889905..edf9375fff 100644
          return "Ad5xSelfcheck";
      case StepId::Ad5xPid:
 diff --git a/src/ui/settings/ui_panel_settings.cpp b/src/ui/settings/ui_panel_settings.cpp
-index 5273b22056..b9209a0ad8 100644
+index 9715a635..38507e5a 100644
 --- a/src/ui/settings/ui_panel_settings.cpp
 +++ b/src/ui/settings/ui_panel_settings.cpp
 @@ -10,6 +10,7 @@
@@ -457,7 +438,7 @@ index 5273b22056..b9209a0ad8 100644
  #include "ui_nav.h"
  #include "ui_panel_memory_stats.h"
  #include "ui_printer_manager_overlay.h"
-@@ -175,6 +176,9 @@ void SettingsPanel::init_subjects() {
+@@ -176,6 +177,9 @@ void SettingsPanel::init_subjects() {
      // Set from the live printer on every return to the root (refresh_status_lines())
      UI_MANAGED_SUBJECT_INT(show_ad5x_setup_subject_, 0, "settings_show_ad5x_setup", subjects_);
      UI_MANAGED_SUBJECT_INT(show_ad5x_plugins_subject_, 0, "settings_show_ad5x_plugins", subjects_);
@@ -467,8 +448,8 @@ index 5273b22056..b9209a0ad8 100644
  
      // Live status line under each stateful root row; refresh_status_lines()
      // fills these in, first from setup() and then on every return to the root.
-@@ -263,6 +267,11 @@ void SettingsPanel::refresh_status_lines() {
-     lv_subject_set_int(&show_ad5x_setup_subject_, helix::ad5x_setup::available() ? 1 : 0);
+@@ -265,6 +269,11 @@ void SettingsPanel::refresh_status_lines() {
+ 
      lv_subject_set_int(&show_ad5x_plugins_subject_,
                         helix::settings::Ad5xPluginsOverlay::available() ? 1 : 0);
 +    const bool has_nozzle = helix::ad5x_nozzle::available();
@@ -476,10 +457,10 @@ index 5273b22056..b9209a0ad8 100644
 +    if (has_nozzle) {
 +        helix::ad5x_nozzle::model().start();
 +    }
- 
      // Formatted here rather than once at init, so it is in the language of the
      // latest return to the settings root.
-@@ -400,9 +409,9 @@ void SettingsPanel::handle_ad5x_setup_clicked() {
+     lv_subject_set_string(&settings_status_display_subject_,
+@@ -401,9 +410,9 @@ void SettingsPanel::handle_ad5x_setup_clicked() {
      opts.owner_token = lifetime_.token();
      helix::ui::modal_confirm(
          lv_tr("Run Setup Wizard"),
@@ -492,7 +473,7 @@ index 5273b22056..b9209a0ad8 100644
          ModalSeverity::Info, lv_tr("Start"),
          [this]() { helix::ad5x_setup::launch_targeted(parent_screen_); }, opts);
  }
-@@ -464,6 +473,7 @@ void register_settings_panel_callbacks() {
+@@ -471,6 +480,7 @@ void register_settings_panel_callbacks() {
           [](lv_event_t*) { get_global_settings_panel().handle_hardware_health_clicked(); }},
          {"on_ad5x_setup_clicked",
           [](lv_event_t*) { get_global_settings_panel().handle_ad5x_setup_clicked(); }},
@@ -502,7 +483,7 @@ index 5273b22056..b9209a0ad8 100644
          {"on_restart_later_clicked",
 diff --git a/src/ui/ui_ad5x_nozzle.cpp b/src/ui/ui_ad5x_nozzle.cpp
 new file mode 100644
-index 0000000000..2fcfda8396
+index 00000000..2fcfda83
 --- /dev/null
 +++ b/src/ui/ui_ad5x_nozzle.cpp
 @@ -0,0 +1,370 @@
@@ -877,10 +858,10 @@ index 0000000000..2fcfda8396
 +
 +} // namespace helix::ui
 diff --git a/src/ui/wizard/ui_wizard.cpp b/src/ui/wizard/ui_wizard.cpp
-index bb4db6747e..14287946ea 100644
+index 98e2a444..803a8f37 100644
 --- a/src/ui/wizard/ui_wizard.cpp
 +++ b/src/ui/wizard/ui_wizard.cpp
-@@ -1199,6 +1199,14 @@ static void on_next_clicked(lv_event_t* e) {
+@@ -1209,6 +1209,14 @@ static void on_next_clicked(lv_event_t* e) {
      navigating = true;
      auto current = static_cast<StepId>(lv_subject_get_int(&current_step));
  
@@ -895,16 +876,19 @@ index bb4db6747e..14287946ea 100644
      // Targeted (subset) session: advance only within the requested subset; the
      // last subset step finishes via ui_wizard_complete_targeted() (which does
      // NOT set wizard_completed).
-@@ -1288,3 +1296,7 @@ static void on_next_clicked(lv_event_t* e) {
-     schedule_navigate_to_step(*next);
+@@ -1299,6 +1307,10 @@ static void on_next_clicked(lv_event_t* e) {
      spdlog::debug("[Wizard] Next button clicked, step: {}", helix::wizard::to_string(*next));
  }
-+
+ 
 +void ui_wizard_advance() {
 +    on_next_clicked(nullptr);
 +}
++
+ bool ui_wizard_is_navigating() {
+     return navigating;
+ }
 diff --git a/src/ui/wizard/ui_wizard_ad5x_setup.cpp b/src/ui/wizard/ui_wizard_ad5x_setup.cpp
-index b8c6d33301..ff5506066c 100644
+index b8c6d333..ff550606 100644
 --- a/src/ui/wizard/ui_wizard_ad5x_setup.cpp
 +++ b/src/ui/wizard/ui_wizard_ad5x_setup.cpp
 @@ -4,6 +4,7 @@
@@ -1209,7 +1193,7 @@ index b8c6d33301..ff5506066c 100644
 +    lv_subject_set_int(&connection_test_passed, view == View::Applying ? 0 : 1);
 +}
 diff --git a/src/ui/wizard/wizard_step_registry.cpp b/src/ui/wizard/wizard_step_registry.cpp
-index b17b94f7c9..010ee1224c 100644
+index b17b94f7..010ee122 100644
 --- a/src/ui/wizard/wizard_step_registry.cpp
 +++ b/src/ui/wizard/wizard_step_registry.cpp
 @@ -48,6 +48,7 @@ std::vector<Step*> steps() {
@@ -1222,7 +1206,7 @@ index b17b94f7c9..010ee1224c 100644
      }
 diff --git a/ui_xml/ad5x_nozzle_modal.xml b/ui_xml/ad5x_nozzle_modal.xml
 new file mode 100644
-index 0000000000..11599c8cba
+index 00000000..11599c8c
 --- /dev/null
 +++ b/ui_xml/ad5x_nozzle_modal.xml
 @@ -0,0 +1,55 @@
@@ -1282,10 +1266,10 @@ index 0000000000..11599c8cba
 +  </view>
 +</component>
 diff --git a/ui_xml/settings_panel.xml b/ui_xml/settings_panel.xml
-index 0f16557e7a..184249b4ba 100644
+index 79563f79..58c3d1ed 100644
 --- a/ui_xml/settings_panel.xml
 +++ b/ui_xml/settings_panel.xml
-@@ -51,6 +51,12 @@
+@@ -54,6 +54,12 @@
                            description="Self-check, PID, bed mesh, vibration, IFS, Z offset" description_min_bp="0">
          <bind_flag_if_eq subject="settings_show_ad5x_setup" flag="hidden" ref_value="0"/>
        </setting_action_row>
@@ -1300,7 +1284,7 @@ index 0f16557e7a..184249b4ba 100644
                            label="Plugins" icon="puzzle_outline" callback="on_ad5x_plugins_clicked"
 diff --git a/ui_xml/wizard_ad5x_nozzle.xml b/ui_xml/wizard_ad5x_nozzle.xml
 new file mode 100644
-index 0000000000..4d6120598c
+index 00000000..4d612059
 --- /dev/null
 +++ b/ui_xml/wizard_ad5x_nozzle.xml
 @@ -0,0 +1,69 @@

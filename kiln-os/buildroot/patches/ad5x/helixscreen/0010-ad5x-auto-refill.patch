@@ -22,29 +22,11 @@ ifs_materials from a new tail discovery step on; both objects join the
 status subscription whenever Klipper has them.
 
 Upstream: not applicable (AD5X OS specific)
+
 ---
- include/ui_panel_settings.h                |   2 +
- include/ui_settings_ad5x_refill.h          | 251 ++++++++
- src/api/moonraker_discovery_sequence.cpp   |  14 +
- src/application/discovery_steps.cpp        |   9 +
- src/ui/settings/ui_panel_settings.cpp      |  10 +
- src/ui/ui_settings_ad5x_refill.cpp         | 706 +++++++++++++++++++++
- tests/unit/test_discovery_steps.cpp        |   1 +
- tests/unit/test_settings_ad5x_refill.cpp   | 102 +++
- ui_xml/ad5x_refill_notice_modal.xml        |  24 +
- ui_xml/components/ad5x_refill_slot_row.xml |  24 +
- ui_xml/settings_ad5x_refill_overlay.xml    |  67 ++
- ui_xml/settings_panel.xml                  |   6 +
- 12 files changed, 1216 insertions(+)
- create mode 100644 include/ui_settings_ad5x_refill.h
- create mode 100644 src/ui/ui_settings_ad5x_refill.cpp
- create mode 100644 tests/unit/test_settings_ad5x_refill.cpp
- create mode 100644 ui_xml/ad5x_refill_notice_modal.xml
- create mode 100644 ui_xml/components/ad5x_refill_slot_row.xml
- create mode 100644 ui_xml/settings_ad5x_refill_overlay.xml
 
 diff --git a/include/ui_panel_settings.h b/include/ui_panel_settings.h
-index afcf621212..52490d4d1b 100644
+index afcf6212..52490d4d 100644
 --- a/include/ui_panel_settings.h
 +++ b/include/ui_panel_settings.h
 @@ -165,6 +165,8 @@ class SettingsPanel : public PanelBase {
@@ -58,7 +40,7 @@ index afcf621212..52490d4d1b 100644
      // refreshed by refresh_status_lines().
 diff --git a/include/ui_settings_ad5x_refill.h b/include/ui_settings_ad5x_refill.h
 new file mode 100644
-index 0000000000..a8e8ec1d55
+index 00000000..a8e8ec1d
 --- /dev/null
 +++ b/include/ui_settings_ad5x_refill.h
 @@ -0,0 +1,251 @@
@@ -314,10 +296,10 @@ index 0000000000..a8e8ec1d55
 +
 +} // namespace helix::settings
 diff --git a/src/api/moonraker_discovery_sequence.cpp b/src/api/moonraker_discovery_sequence.cpp
-index 69bfec82d1..966c221684 100644
+index 3a7513cb..b2faf08a 100644
 --- a/src/api/moonraker_discovery_sequence.cpp
 +++ b/src/api/moonraker_discovery_sequence.cpp
-@@ -1604,6 +1604,20 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
+@@ -1645,6 +1645,20 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
          }
      }
  
@@ -335,11 +317,11 @@ index 69bfec82d1..966c221684 100644
 +        }
 +    }
 +
-     // Print start macros — only the boolean flags PrintStartCollector reads.
-     // Other variables on these macros (slicer args, profile names, etc.) are
-     // irrelevant to the start-detection logic.
+     // Kiln OS log detail (ui_settings_ad5x_log.cpp): `mode` and `until`, two
+     // small fields that change only with LOG_MODE, so the whole object.
+     {
 diff --git a/src/application/discovery_steps.cpp b/src/application/discovery_steps.cpp
-index c4fd78a223..c9afeee098 100644
+index 670bafd6..8e14f8bc 100644
 --- a/src/application/discovery_steps.cpp
 +++ b/src/application/discovery_steps.cpp
 @@ -10,6 +10,7 @@
@@ -347,10 +329,10 @@ index c4fd78a223..c9afeee098 100644
  #include "ui_panel_calibration_zoffset.h"
  #include "ui_settings_about.h"
 +#include "ui_settings_ad5x_refill.h"
+ #include "ui_settings_ad5x_log.h"
+ #include "ui_settings_ad5x_nozzle_guard.h"
  #include "ui_wizard.h"
- 
- #include "app_globals.h"
-@@ -172,6 +173,13 @@ void remote_screen_webcam_step(DiscoveryContext&) {
+@@ -174,6 +175,13 @@ void remote_screen_webcam_step(DiscoveryContext&) {
      RemoteScreenService::instance().apply_settings();
  }
  
@@ -361,19 +343,19 @@ index c4fd78a223..c9afeee098 100644
 +    ad5x_refill::model().attach(&ctx.api, ctx.status);
 +}
 +
- constexpr DiscoveryStep kTailSteps[] = {
-     {"update_checker_connected", false, update_checker_connected_step, nullptr},
-     {"about_print_hours", false, about_print_hours_step, nullptr},
-@@ -188,6 +196,7 @@ constexpr DiscoveryStep kTailSteps[] = {
+ // Kiln OS log detail: follow Klipper's LOG_MODE, so this screen's own log level
+ // follows a change made anywhere. Nothing on a Klipper without ad5x_log.
+ void ad5x_log_watch_step(DiscoveryContext& ctx) {
+@@ -203,6 +211,7 @@ constexpr DiscoveryStep kTailSteps[] = {
      {"filament_temperatures", false, filament_temperatures_step, nullptr},
      {"remote_screen_webcam", false, remote_screen_webcam_step, nullptr},
      {"manual_probe_autoopen", false, manual_probe_autoopen_step, nullptr},
 +    {"ad5x_refill_watch", false, ad5x_refill_watch_step, nullptr},
+     {"ad5x_log_watch", false, ad5x_log_watch_step, nullptr},
+     {"ad5x_nozzle_guard_watch", false, ad5x_nozzle_guard_watch_step, nullptr},
  };
- 
- } // namespace
 diff --git a/src/ui/settings/ui_panel_settings.cpp b/src/ui/settings/ui_panel_settings.cpp
-index 57b071b75b..9bfc1804b7 100644
+index 78ca5f56..c4687443 100644
 --- a/src/ui/settings/ui_panel_settings.cpp
 +++ b/src/ui/settings/ui_panel_settings.cpp
 @@ -15,6 +15,7 @@
@@ -384,7 +366,7 @@ index 57b071b75b..9bfc1804b7 100644
  #include "ui_settings_ad5x_soak.h"
  #include "ui_settings_appearance.h"
  #include "ui_settings_connection.h"
-@@ -183,6 +184,9 @@ void SettingsPanel::init_subjects() {
+@@ -184,6 +185,9 @@ void SettingsPanel::init_subjects() {
      UI_MANAGED_SUBJECT_INT(show_ad5x_soak_subject_, 0, "settings_show_ad5x_soak", subjects_);
      // The Bed Heat Soak row's line (ad5x_soak_summary) follows the printer's object
      helix::ad5x_soak::model().init_subjects();
@@ -394,7 +376,7 @@ index 57b071b75b..9bfc1804b7 100644
  
      // Live status line under each stateful root row; refresh_status_lines()
      // fills these in, first from setup() and then on every return to the root.
-@@ -281,6 +285,11 @@ void SettingsPanel::refresh_status_lines() {
+@@ -283,6 +287,11 @@ void SettingsPanel::refresh_status_lines() {
      if (has_soak) {
          helix::ad5x_soak::model().start();
      }
@@ -403,20 +385,20 @@ index 57b071b75b..9bfc1804b7 100644
 +    if (has_refill) {
 +        helix::ad5x_refill::model().start();
 +    }
- 
      // Formatted here rather than once at init, so it is in the language of the
      // latest return to the settings root.
-@@ -470,6 +479,7 @@ void register_settings_panel_callbacks() {
+     lv_subject_set_string(&settings_status_display_subject_,
+@@ -471,6 +480,7 @@ void register_settings_panel_callbacks() {
          {"on_updates_clicked", nav_row<get_updates_settings_overlay>()},
          {"on_ad5x_plugins_clicked", nav_row<get_ad5x_plugins_overlay>()},
          {"on_ad5x_soak_clicked", nav_row<get_ad5x_soak_overlay>()},
 +        {"on_ad5x_refill_clicked", nav_row<get_ad5x_refill_overlay>()},
- #if HELIX_HAS_PLUGINS
-         {"on_plugins_clicked", nav_row<helix::plugin::get_plugins_overlay>()},
- #else
+         // Kiln OS: Advanced settings, the switch at the bottom of the root.
+         // Rows outside the everyday set bind hidden to settings_advanced.
+         {"on_advanced_settings_changed",
 diff --git a/src/ui/ui_settings_ad5x_refill.cpp b/src/ui/ui_settings_ad5x_refill.cpp
 new file mode 100644
-index 0000000000..668663c72c
+index 00000000..668663c7
 --- /dev/null
 +++ b/src/ui/ui_settings_ad5x_refill.cpp
 @@ -0,0 +1,706 @@
@@ -1127,7 +1109,7 @@ index 0000000000..668663c72c
 +
 +} // namespace helix::settings
 diff --git a/tests/unit/test_discovery_steps.cpp b/tests/unit/test_discovery_steps.cpp
-index 5f96f37f88..d1bc942533 100644
+index ef45d835..f185a7c9 100644
 --- a/tests/unit/test_discovery_steps.cpp
 +++ b/tests/unit/test_discovery_steps.cpp
 @@ -156,6 +156,7 @@ TEST_CASE("the tail discovery steps run in this order", "[discovery_steps]") {
@@ -1135,12 +1117,12 @@ index 5f96f37f88..d1bc942533 100644
          "remote_screen_webcam",
          "manual_probe_autoopen",
 +        "ad5x_refill_watch",
+         "ad5x_log_watch",
+         "ad5x_nozzle_guard_watch",
      };
-     CHECK(tail == expected);
- }
 diff --git a/tests/unit/test_settings_ad5x_refill.cpp b/tests/unit/test_settings_ad5x_refill.cpp
 new file mode 100644
-index 0000000000..6d65baa414
+index 00000000..6d65baa4
 --- /dev/null
 +++ b/tests/unit/test_settings_ad5x_refill.cpp
 @@ -0,0 +1,102 @@
@@ -1248,7 +1230,7 @@ index 0000000000..6d65baa414
 +}
 diff --git a/ui_xml/ad5x_refill_notice_modal.xml b/ui_xml/ad5x_refill_notice_modal.xml
 new file mode 100644
-index 0000000000..189888efdf
+index 00000000..189888ef
 --- /dev/null
 +++ b/ui_xml/ad5x_refill_notice_modal.xml
 @@ -0,0 +1,24 @@
@@ -1278,7 +1260,7 @@ index 0000000000..189888efdf
 +</component>
 diff --git a/ui_xml/components/ad5x_refill_slot_row.xml b/ui_xml/components/ad5x_refill_slot_row.xml
 new file mode 100644
-index 0000000000..a6944a63d9
+index 00000000..a6944a63
 --- /dev/null
 +++ b/ui_xml/components/ad5x_refill_slot_row.xml
 @@ -0,0 +1,24 @@
@@ -1308,7 +1290,7 @@ index 0000000000..a6944a63d9
 +</component>
 diff --git a/ui_xml/settings_ad5x_refill_overlay.xml b/ui_xml/settings_ad5x_refill_overlay.xml
 new file mode 100644
-index 0000000000..cfa102443e
+index 00000000..cfa10244
 --- /dev/null
 +++ b/ui_xml/settings_ad5x_refill_overlay.xml
 @@ -0,0 +1,67 @@
@@ -1380,10 +1362,10 @@ index 0000000000..cfa102443e
 +  </view>
 +</component>
 diff --git a/ui_xml/settings_panel.xml b/ui_xml/settings_panel.xml
-index 6286f575e4..80240b1aac 100644
+index 56125e8c..2c6aac8b 100644
 --- a/ui_xml/settings_panel.xml
 +++ b/ui_xml/settings_panel.xml
-@@ -63,6 +63,12 @@
+@@ -66,6 +66,12 @@
                            bind_description="ad5x_soak_summary" description_min_bp="0">
          <bind_flag_if_eq subject="settings_show_ad5x_soak" flag="hidden" ref_value="0"/>
        </setting_action_row>

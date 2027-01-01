@@ -19,13 +19,16 @@
 # bitbake kiln-image-ad5x (which builds mc:ad5x-recovery first).
 #   ad5x-release-files.sh [DIST]
 # Env: VERSION (default: the image's /etc/kiln-version), KILN (Kiln tree,
-# default /scratch/work/kiln-os), T / TR (the main and recovery TMPDIRs).
+# default /scratch/work/kiln-os), T / TR (the main and recovery TMPDIRs),
+# KILN_YOCTO (the kiln-yocto checkout, default /repo as in its kas container).
 set -euo pipefail
+KILN_YOCTO=${KILN_YOCTO:-/repo}
 T=${T:-/scratch/tmp/kiln}
 TR=${TR:-/scratch/tmp/kiln-ad5x-recovery}
 KILN=${KILN:-/scratch/work/kiln-os}
 DIST=${1:-/scratch/work/ad5x-release}
 die() { echo "ad5x-release-files: $*" >&2; exit 1; }
+[ -f "$KILN_YOCTO/scripts/release-normalize.py" ] || die "no $KILN_YOCTO/scripts/release-normalize.py (KILN_YOCTO: the kiln-yocto checkout)"
 
 # The build's own tools first: unsquashfs with LZO, python3 with Pillow
 # (after the image build: bitbake build-sysroots -c build_native_sysroot,
@@ -119,7 +122,7 @@ done
 # make_install_stick.sh copies it into the install zip
 EPOCH=${SOURCE_DATE_EPOCH:-$(git -c safe.directory='*' -C "$KILN" log -1 --format=%ct 2>/dev/null)}
 [ -n "$EPOCH" ] || die "no SOURCE_DATE_EPOCH and no git commit time in $KILN"
-NORM="$NS/usr/bin/python3-native/python3 -I $(dirname "$(realpath "$0")")/release-normalize.py $EPOCH"
+NORM="$NS/usr/bin/python3-native/python3 -I $KILN_YOCTO/scripts/release-normalize.py $EPOCH"
 
 # The artifacts, as release.sh --public makes them
 rm -rf "$DIST" && mkdir -p "$DIST"

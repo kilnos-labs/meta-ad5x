@@ -1,0 +1,8 @@
+config BR2_PACKAGE_AD5X_SYSTEM
+	bool "ad5x-system"
+	depends on BR2_PACKAGE_FLASHFORGE_X2600
+	help
+	  The Flashforge AD5X's own start-up: the eboard and its
+	  bootloader handshake (tools/boot_eboard.py), the IFS, the boards'
+	  Klipper firmware and its flashing, the stock files' copy and
+	  restore (docs/layers.md).

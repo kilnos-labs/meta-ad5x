@@ -24,3 +24,5 @@ test_quick_actions.py          -
 test_recovery_pins.sh          -
 test_restore_stock.sh          -
 test_touch_cal.sh              -
+test_rescue_kit.sh             ad5x
+test_unload_slot.py            ad5x

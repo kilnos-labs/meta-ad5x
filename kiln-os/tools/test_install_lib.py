@@ -45,6 +45,9 @@ OLD = os.path.join(ROOT, "tools/test_install_lib/ad5x-install.sh.7a4babf")
 
 fails = 0
 
+# The one line of its help that was corrected since
+HELP_FIX = ("DIR/ad5x-backup-<date>-<n> (", "DIR/ad5x-backup-install-<n> (")
+
 
 def check(name, ok, detail=""):
     global fails
@@ -519,6 +522,10 @@ def main():
         for name, case, args in AD5X_CASES:
             old = run_ad5x(sh, OLD, base, case, args, stubs, bbdir)
             new = run_ad5x(sh, NEW, base, case, args, stubs, bbdir)
+            if name == "usage":
+                # the help named the backup's folder wrongly; the code has
+                # always made ad5x-backup-install-<n>
+                old = (*old[:2], old[2].replace(*HELP_FIX), *old[3:])
             same = old == new
             detail = ""
             if not same:

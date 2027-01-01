@@ -1726,6 +1726,31 @@ class NewStart(unittest.TestCase):
                     "already in the nozzle: no purge at the box" in line
                     for line in sim.out))
 
+    def test_longer_end_retract_pushed_back(self):
+        """_KILN_END_RETRACT over 2 mm (Discord idea #27): put back at the
+        box, hot, before the prime line; not after a full purge, which does
+        it; nothing in the start at the default 2"""
+        def calls(length, **kw):
+            st = printer_state(**kw)
+            st["gcode_macro _KILN_END_RETRACT"] = {"length": length}
+            sim = Sim(st)
+            sim.call(USER, "PRINT_START", dict(self.SLUG))
+            at = [i for i, x in enumerate(sim.out)
+                  if x == "_KILN_END_RETRACT"]
+            if at:
+                self.assertEqual(self.target_at(sim, at[0]), 220.)
+                self.assertGreater(
+                    sim.out.index('_PRINT_STATUS MSG="Prime line"'), at[0])
+                # After the waits for both heaters
+                self.assertTrue(sim.out[at[0] - 2].startswith(
+                    "_PRINT_START_WAIT HEATER=heater_bed"))
+            return len(at)
+        self.assertEqual(calls(6., channel=1), 1)
+        self.assertEqual(calls(2., channel=1), 0)
+        # The first colour changed: a full purge, or only a prime (mode 0)
+        self.assertEqual(calls(6., channel=3), 0)
+        self.assertEqual(calls(6., channel=3, slicer_purges=True), 1)
+
     def test_loaded_slot_and_the_toolhead_sensor(self):
         # (filament_detected, enabled): empty for certain loads the slot
         # again (below); filament there or the sensor switched off doesn't

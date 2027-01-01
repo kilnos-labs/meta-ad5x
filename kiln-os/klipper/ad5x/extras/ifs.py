@@ -1754,7 +1754,8 @@ class IFS:
             self.shared_said = set()
             self._look_shared()
             try:
-                self._warn_no_flush()
+                if not self._warn_no_flush():
+                    self._say_who_purges()
             except Exception:
                 # Only a warning: never the end of a print
                 logging.exception("ifs: filament change check")
@@ -4310,44 +4311,31 @@ class IFS:
         nothing, nor is there a prime tower that does. Nobody purges then.
         Silent when any of it isn't known: no such setting in the file, a
         macro in it that may flush, T<n> handled by a plugin, a mode or a
-        number of changes that isn't clear."""
+        number of changes that isn't clear. True when it was said."""
         if not self.purge_mode_variable:
-            return
+            return False
         _, _, used, slicer = self._file_filaments()
         codes = [slicer[k] for k in CHANGE_CODE_KEYS if k in slicer]
         if not codes:
-            return
+            return False
         mode = file_purge_mode(slicer, self.purge_mode_variable)
         in_file = bool(mode)
         if mode == '':
             mode = self._purge_mode()
         if str(mode) != '2':
-            return
+            return False
         # The prime tower takes the flush, unless the printer's profile
         # keeps it out of there (purge_in_prime_tower 0)
         if (any(slicer.get(k) == '1' for k in TOWER_KEYS)
                 and slicer.get('purge_in_prime_tower') != '0'):
-            return
+            return False
         codes += [slicer[k] for k in FILAMENT_CODE_KEYS if k in slicer]
         if code_flushes([line for code in codes
                          for line in slicer_lines(code)]) is not False:
-            return
-        changes = next((slicer[k] for k in CHANGE_COUNT_KEYS
-                        if slicer.get(k, '').isdigit()), None)
-        if changes is None:
-            # Only the tools the line names (_used_tools counts the others
-            # as used): one filament, no change
-            if len([t for t in self._used_tools(used)
-                    if t < len(used)]) < 2:
-                return
-            many = "the colour changes"
-        elif int(changes) == 0:
-            return
-        else:
-            many = "the %s colour change%s" % (
-                changes, "" if int(changes) == 1 else "s")
-        if not self._tools_purge_here():
-            return
+            return False
+        many = self._colour_changes(used, slicer)
+        if many is None or not self._tools_purge_here():
+            return False
         name = self.purge_mode_variable
         self.gcode.respond_info(
             "IFS: warning: nobody purges at %s of this print: %s is 2 (the "
@@ -4357,6 +4345,50 @@ class IFS:
                 many, name, name,
                 "in the slicer's start G-code" if in_file
                 else "(SAVE_VARIABLE VARIABLE=%s VALUE=1)" % (name,)))
+        return True
+    def _colour_changes(self, used, slicer):
+        """The print's colour changes in words ("the 3 colour changes"),
+        None without one or when the file doesn't tell."""
+        changes = next((slicer[k] for k in CHANGE_COUNT_KEYS
+                        if slicer.get(k, '').isdigit()), None)
+        if changes is None:
+            # Only the tools the line names (_used_tools counts the others
+            # as used): one filament, no change
+            if len([t for t in self._used_tools(used)
+                    if t < len(used)]) < 2:
+                return None
+            return "the colour changes"
+        if int(changes) == 0:
+            return None
+        return "the %s colour change%s" % (
+            changes, "" if int(changes) == 1 else "s")
+    def _say_who_purges(self):
+        """One line at a print's start (Discord idea #25), when
+        _warn_no_flush had nothing to say: who purges at its colour
+        changes, as _swap_purges will decide. Silent with no change in the
+        file, and when it isn't known: no such numbers in the file, T<n>
+        handled by a plugin, a mode that isn't clear."""
+        _, _, used, slicer = self._file_filaments()
+        if self._colour_changes(used, slicer) is None:
+            return
+        name, mode = self.purge_mode_variable, None
+        if name:
+            mode = file_purge_mode(slicer, name)
+            if mode == '':
+                mode = self._purge_mode()
+            elif mode is None or not re.fullmatch(r'[0-9]+', mode):
+                return
+        if not self._tools_purge_here():
+            return
+        if mode is not None and int(mode) in (0, 2):
+            self.gcode.respond_info(
+                "IFS: colour changes in this print: the purge is left to the "
+                "slicer, the printer does none (%s is %d)" % (
+                    name, int(mode)))
+        else:
+            self.gcode.respond_info(
+                "IFS: colour changes in this print: the printer purges at "
+                "the purge box")
     def _map_loaded(self):
         """Loaded-slot mode: each tool uses the loaded slot that matches its
         filament in the file: the same material (if no loaded slot has it,
@@ -4622,6 +4654,16 @@ class IFS:
                     "IFS: purge %.0f mm for slot %d to %d by colour (%.0f mm "
                     "without purge_by_color)" % (
                         sum(p + f for p, f in plan), old, new, usual))
+        else:
+            # What this purge will push out (Discord idea #25)
+            mm = rounds * (self.push_length + flush)
+            if self.sensor_purge:
+                mm = self.push_length + self._nozzle_scale() * (
+                    self.purge_confirm + self.purge_finish)
+            self.gcode.respond_info(
+                "IFS: purge %.0f mm for slot %s, %d round%s" % (
+                    mm, "%d to %d" % (old, new) if old else "%d" % (new,),
+                    rounds, "" if rounds == 1 else "s"))
         self.first_purge = False
         if plan is None:
             plan = [(self.push_length, flush)] * rounds
@@ -4681,8 +4723,9 @@ class IFS:
                      "mm)", old, self._fmt(limit))
         self.gcode.respond_info(
             "IFS: slot %d ran out at the IFS: purging the rest of its "
-            "filament at the purge box%s" % (
-                old, " before loading slot %d" % (new,) if new else ""))
+            "filament at the purge box, up to about %.0f mm%s" % (
+                old, limit,
+                ", before loading slot %d" % (new,) if new else ""))
         self._track("purging", "unloading", old)
         self._run_template(self.purge_start_template, OLD=old, NEW=new,
                            ROUND=1, ROUNDS=2)

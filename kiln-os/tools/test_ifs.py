@@ -1017,8 +1017,12 @@ def main():
         ok &= check("purge_by_color: %s" % name, got == want)
         got, log = sized(old, new, {"purge_by_color": False})
         ok &= check("purge_by_color off, %s: full rounds" % name,
-                    got in (full1, full1 * 2) and not any(
-                        e[0] == "info" and "IFS: purge" in e[1] for e in log))
+                    got in (full1, full1 * 2) and [
+                        e[1] for e in log
+                        if e[0] == "info" and "IFS: purge" in e[1]] == [
+                        "IFS: purge %d mm for slot 1 to 3, %s" % (
+                            180 * len(got), "1 round" if len(got) == 1
+                            else "%d rounds" % len(got))])
     got, log = sized(WHITE, BLACK)
     ok &= check("purge_by_color: the length in the console", any(
         e[0] == "info" and "purge 108 mm for slot 1 to 3 by colour (180 mm"
@@ -3356,7 +3360,7 @@ def main():
         ok &= check("change G-code: %s: flush %s" % (label, want),
                     ifs.code_flushes(ifs.slicer_lines(code)) is want)
     kiln_t = "IFS_SWAP CHANNEL={printer.ifs.tool_map['0']}"
-    def flush_case(code="T[next_extruder]", mode=2, start="START_PRINT",
+    def start_lines(code="T[next_extruder]", mode=2, start="START_PRINT",
                    count="; total filament change = 12\n", extra="",
                    used="100.0, 50.0", t0=kiln_t, opts=nopoop, big=False):
         text = start + "\nT0\nG1 X1\n"
@@ -3380,8 +3384,10 @@ def main():
                     SaveVariables({"use_trash_on_print": mode})})
         finally:
             os.unlink(path)
-        return [e[1] for e in log if e[0] == "info"
-                and "nobody purges" in e[1]]
+        return [e[1] for e in log if e[0] == "info" and (
+            "nobody purges" in e[1] or "colour changes in" in e[1])]
+    def flush_case(**kw):
+        return [x for x in start_lines(**kw) if "nobody purges" in x]
     save = "SAVE_VARIABLE VARIABLE=use_trash_on_print VALUE=%s\nSTART_PRINT"
     for big in (False, True):
         w = flush_case(big=big)
@@ -3430,6 +3436,79 @@ def main():
             ("nothing said about changes", {"count": "", "used": ""}),
             ("T0 is a plugin's", {"t0": "_NOPOOP_T TOOL=0"})):
         ok &= check("no warning: %s" % (label,), flush_case(**kw) == [])
+
+    # 18b4. Who purges at the colour changes, one line at the print start
+    # (Discord idea #25): never next to the warning above, silent when it
+    # isn't known or nothing changes
+    here = ["IFS: colour changes in this print: the printer purges at the "
+            "purge box"]
+    def slicer(mode):
+        return ["IFS: colour changes in this print: the purge is left to the "
+                "slicer, the printer does none (use_trash_on_print is %d)"
+                % (mode,)]
+    for label, kw, want in (
+            ("mode 1", {"mode": 1}, here),
+            ("no mode saved", {"mode": None}, here),
+            ("no nopoop plugin", {"opts": {}}, here),
+            ("no nopoop plugin, no count, two filaments",
+             {"opts": {}, "count": ""}, here),
+            ("no change G-code in the file, mode 1",
+             {"mode": 1, "code": None}, here),
+            ("mode 0", {"mode": 0}, slicer(0)),
+            ("mode 2, the slicer flushes", {"code": flush}, slicer(2)),
+            ("mode 2, a prime tower",
+             {"extra": "; enable_prime_tower = 1\n"}, slicer(2)),
+            ("mode 2, no change G-code in the file", {"code": None},
+             slicer(2)),
+            ("the file sets 1 (2 saved before)", {"start": save % 1}, here),
+            ("the file sets 0 (1 saved before)",
+             {"mode": 1, "start": save % 0}, slicer(0)),
+            ("the file sets a placeholder", {"start": save % "[mode]"}, []),
+            ("no change", {"mode": 1, "count": "; total filament change = "
+                           "0\n"}, []),
+            ("one filament used, no count",
+             {"mode": 1, "count": "", "used": "100.0, 0.0"}, []),
+            ("nothing said about changes",
+             {"mode": 1, "count": "", "used": ""}, []),
+            ("T0 is a plugin's", {"mode": 1, "t0": "_NOPOOP_T TOOL=0"},
+             [])):
+        ok &= check("who purges: %s" % (label,), start_lines(**kw) == want)
+    w = start_lines()
+    ok &= check("who purges: the warning alone when nobody does",
+                len(w) == 1 and "nobody purges" in w[0])
+
+    # 18b5. One line a purge with its length
+    def purge_lines(steps, opts=None, variables=None):
+        log, st, wire = run_case(None, [], steps, opts, objects={
+            "configfile": ConfigFile(.6),
+            "save_variables": SaveVariables(variables or {})})
+        return [e[1] for e in log if e[0] == "info"
+                and e[1].startswith("IFS: purge")]
+    one = ("IFS_SET_CHANNEL", {"CHANNEL": 1})
+    for label, steps, opts, want in (
+            ("a load", [("IFS_SWAP", {"CHANNEL": 2})], None,
+             "IFS: purge 180 mm for slot 2, 1 round"),
+            ("a change", [one, ("IFS_SWAP", {"CHANNEL": 3})], None,
+             "IFS: purge 360 mm for slot 1 to 3, 2 rounds"),
+            ("no flush", [one, ("IFS_SWAP", {"CHANNEL": 3, "FLUSH": 0,
+                                             "ROUNDS": 1})], None,
+             "IFS: purge 90 mm for slot 1 to 3, 1 round"),
+            # push 90 mm + (15 + 15 mm) x 0.6 / 0.4
+            ("sensor_purge", [one, ("IFS_SWAP", {"CHANNEL": 3})],
+             {"sensor_purge": True},
+             "IFS: purge 135 mm for slot 1 to 3, 1 round")):
+        got = purge_lines(steps, opts)
+        ok &= check("purge line: %s" % (label,), got == [want])
+    ok &= check("purge line: none for a swap that doesn't purge",
+                purge_lines([one, ("IFS_SWAP", {"CHANNEL": 3, "PURGE": 0})])
+                == [])
+    ok &= check("purge line: a measured flush counts",
+                purge_lines([one, ("IFS_SWAP", {"CHANNEL": 3})], None,
+                            {"ifs_flush": 45.})
+                == ["IFS: purge 135 mm for slot 1 to 3, 1 round"])
+    ok &= check("purge line: one, not two, with purge_by_color",
+                len(purge_lines([one, ("IFS_SWAP", {"CHANNEL": 3})],
+                                {"purge_by_color": True})) == 1)
 
     # 18c. Auto-refill (zMod's timing, Discord report #13): the loaded slot
     # runs empty at the IFS in a print; that only arms the refill. The
@@ -6851,7 +6930,7 @@ def print_faults(serial):
                seen.get("end purge") == (
                    ["purge_start_gcode", "purge_gcode", "purge_gcode"],
                    ["IFS: slot 1 ran out at the IFS: purging the rest of its "
-                    "filament at the purge box"]))
+                    "filament at the purge box, up to about 1100 mm"]))
     ok &= here("the purge's limit, the slot has filament: not its end",
                seen.get("end limit full") == (0, None, True))
     ok &= here("the purge's limit, the slot empty: still its end",

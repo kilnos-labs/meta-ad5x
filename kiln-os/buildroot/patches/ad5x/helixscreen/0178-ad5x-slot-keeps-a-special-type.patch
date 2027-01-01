@@ -1,0 +1,332 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: djvalic <djvalic@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:45:00 -0600
+Subject: [PATCH] ad5x: a slot keeps a type outside zMod's list with Kiln's IFS module
+
+Every type was folded into zMod's seven before it was sent, also with the
+standalone [ifs] module, which takes any type of up to 16 letters, digits
+and "+_.-". A type the filament database lacks (PETG-HF) became the first
+entry, PLA; ASA became ABS, PET-CF became PETG.
+
+With the module, the type the slot holds stays, a grade of a stock type
+keeps the stock name (PLA+ is PLA), and any other type goes out as it is,
+spelled as the module takes it (PETG HF is PETG-HF).
+
+The module keeps a slot's nozzle temperature when its type changes, and
+the edit sent one only where it differed from our own record. So an old
+spool's temperature, or one set in the console, stayed with the next spool.
+TEMP= now goes out with every change of type or spool and with a clear,
+empty when there is none; a set BED_TEMP= too, which the module drops with
+the type. A type the module has no temperature for gets its plastic's from
+the database instead of the module's 220 C default.
+
+zMod without the module is as before. Needs the shared patch 0177
+(find_material_or_base()).
+
+Upstream-Status: Pending
+
+---
+ include/ams_backend_ad5x_ifs.h          |  16 +++-
+ src/printer/ams_backend_ad5x_ifs.cpp    |  78 +++++++++++++++++--
+ tests/unit/test_ams_ad5x_ifs_module.cpp | 133 ++++++++++++++++++++++++++++++++
+ 3 files changed, 219 insertions(+), 8 deletions(-)
+
+diff --git a/include/ams_backend_ad5x_ifs.h b/include/ams_backend_ad5x_ifs.h
+index 1f8ce600..ac8cf03a 100644
+--- a/include/ams_backend_ad5x_ifs.h
++++ b/include/ams_backend_ad5x_ifs.h
+@@ -852,6 +852,15 @@ class AmsBackendAd5xIfs : public AmsSubscriptionBackend,
+     [[nodiscard]] std::vector<std::pair<std::string, std::string>>
+     get_material_aliases() const override;
+ 
++    /// The type Kiln's [ifs] module is sent for @p material on a slot that holds
++    /// @p held. The module takes any type of up to 16 letters, digits and "+_.-",
++    /// so the whitelist above, zMod's, is no limit there: a type of the same
++    /// plastic still folds onto its entry ("PLA+" is PLA), and any other goes
++    /// out as it is, spelled as the module takes it ("PETG HF" is PETG-HF).
++    /// Empty only when nothing of @p material can be spelled.
++    [[nodiscard]] std::string module_material(const std::string& material,
++                                              const std::string& held) const;
++
+     using ZColorSlot = helix::ad5x::ZColorSlot;
+     using ZColorSilentResult = helix::ad5x::ZColorSilentResult;
+ 
+@@ -1134,9 +1143,10 @@ class AmsBackendAd5xIfs : public AmsSubscriptionBackend,
+     // lane_data, so the frame repaints every slot. Caller holds mutex_.
+     bool apply_firmware_identities_locked(const nlohmann::json& status);
+     // The firmware edit command's identity parameters for the slot's staged
+-    // record, on a firmware that writes lane_data; empty elsewhere. A
+-    // temperature goes out only when it differs from @p prior, the slot's
+-    // record before the edit. Caller holds mutex_.
++    // record, on a firmware that writes lane_data; empty elsewhere. While the
++    // slot keeps its type and spool, a temperature goes out only when it
++    // differs from @p prior, the slot's record before the edit. Another type
++    // or spool brings its own, or clears the old one's. Caller holds mutex_.
+     [[nodiscard]] std::string
+     firmware_identity_params_locked(int slot_index, const std::string& material,
+                                     const helix::ams::FilamentSlotOverride& prior) const;
+diff --git a/src/printer/ams_backend_ad5x_ifs.cpp b/src/printer/ams_backend_ad5x_ifs.cpp
+index c6b82a4b..1f7c11cc 100644
+--- a/src/printer/ams_backend_ad5x_ifs.cpp
++++ b/src/printer/ams_backend_ad5x_ifs.cpp
+@@ -18,6 +18,7 @@
+ #include "core/text_io.h"
+ #include "core/update_queue.h"
+ #include "error_wording.h"
++#include "filament_variants.h"
+ #include "firmware_lane_writer.h"
+ #include "gcode_response_lines.h"
+ #include "hardware_object_table.h"
+@@ -2029,9 +2030,13 @@ std::string AmsBackendAd5xIfs::firmware_identity_params_locked(
+     // the bed temperature it holds, which is what the edit changes; it states
+     // no user nozzle temperature, so that one is compared with our record.
+     int bed_before = prior.bed_temp;
++    int spool_before = prior.spoolman_id;
+     if (const auto stated = firmware_identities_.find(slot_index);
+-        stated != firmware_identities_.end() && stated->second.bed_temp) {
+-        bed_before = *stated->second.bed_temp;
++        stated != firmware_identities_.end()) {
++        spool_before = stated->second.spool_id;
++        if (stated->second.bed_temp) {
++            bed_before = *stated->second.bed_temp;
++        }
+     }
+     if (o.bed_temp != bed_before) {
+         identity.bed_temp = o.bed_temp;
+@@ -2039,6 +2044,27 @@ std::string AmsBackendAd5xIfs::firmware_identity_params_locked(
+     if (o.nozzle_temp != prior.nozzle_temp) {
+         identity.nozzle_temp = o.nozzle_temp;
+     }
++    // Another type or spool in a slot that held one: the module drops the bed
++    // temperature with the old type but keeps the nozzle's, so both go out
++    // even where our record reads the same before and after.
++    const std::string& held = materials_[static_cast<size_t>(slot_index)];
++    const bool type_changed = !helix::text_io::equals_ignore_case(held, material);
++    const bool spool_changed = o.spoolman_id != spool_before;
++    if (!held.empty() && (type_changed || spool_changed)) {
++        if (o.bed_temp > 0) {
++            identity.bed_temp = o.bed_temp;
++        }
++        identity.nozzle_temp = o.nozzle_temp;
++    }
++    // The module has a temperature of its own for the stock types alone; any
++    // other it would move at its default, a PLA one.
++    if (identity.nozzle_temp == 0 && !material.empty() &&
++        std::find(kStockWhitelist.begin(), kStockWhitelist.end(), material) ==
++            kStockWhitelist.end()) {
++        if (const auto mat = filament::find_material_or_base(material)) {
++            identity.nozzle_temp = mat->nozzle_recommended();
++        }
++    }
+     return helix::lane_writer::slot_identity_params(identity);
+ }
+ 
+@@ -3480,6 +3506,43 @@ std::vector<std::pair<std::string, std::string>> AmsBackendAd5xIfs::get_material
+     };
+ }
+ 
++std::string AmsBackendAd5xIfs::module_material(const std::string& material,
++                                               const std::string& held) const {
++    constexpr size_t kMaxTypeLength = 16;
++    std::string type;
++    for (const char c : std::string(helix::text_io::trim(material))) {
++        const auto u = static_cast<unsigned char>(c);
++        if (u < 0x80 && (std::isalnum(u) || c == '+' || c == '_' || c == '.' || c == '-')) {
++            type += static_cast<char>(std::toupper(u));
++        } else if (!type.empty() && type.back() != '-') {
++            type += '-';
++        }
++    }
++    type.resize(std::min(type.size(), kMaxTypeLength));
++    while (!type.empty() && type.back() == '-') {
++        type.pop_back();
++    }
++
++    // What the slot holds already stays, whoever set it.
++    if (!type.empty() && helix::text_io::equals_ignore_case(type, held)) {
++        return held;
++    }
++
++    const auto supported = get_supported_materials();
++    const auto match = match_material(material, *supported, get_material_aliases());
++    if (!match) {
++        return type;
++    }
++    // match_material() also answers with a neighbour the filament database calls
++    // compatible: ABS for ASA, PETG for PET-CF. Those are other plastics.
++    const std::string match_lc = helix::text_io::to_lower(*match);
++    const std::string material_lc = helix::text_io::to_lower(material);
++    const bool grade_of_match = material_lc.rfind(match_lc + "-", 0) == 0;
++    const bool same_plastic = helix::text_io::equals_ignore_case(filament::display_family(material),
++                                                                 filament::display_family(*match));
++    return match_lc == material_lc || grade_of_match || same_plastic ? *match : type;
++}
++
+ std::string AmsBackendAd5xIfs::write_port_locked(int slot_index, SlotInfo& slot,
+                                                  const SlotInfo& info) {
+     auto idx = static_cast<size_t>(slot_index);
+@@ -3492,9 +3555,14 @@ std::string AmsBackendAd5xIfs::write_port_locked(int slot_index, SlotInfo& slot,
+     // Normalize material to a value the IFS firmware will accept.
+     // Empty input stays empty (an empty slot has no material), but any
+     // non-empty input is coerced to the firmware whitelist so we never
+-    // send "PLA+" or "Silk PLA" and hit "Invalid material type".
+-    const std::string normalized_material =
+-        info.material.empty() ? std::string{} : normalize_material(info.material);
++    // send "PLA+" or "Silk PLA" and hit "Invalid material type". Kiln's [ifs]
++    // module has no such list: an unknown type is kept there.
++    std::string normalized_material;
++    if (!info.material.empty()) {
++        normalized_material = ifs_module_live_.load()
++                                  ? module_material(info.material, materials_[idx])
++                                  : normalize_material(info.material);
++    }
+ 
+     // With no presence reading of any kind, infer it from the identity the
+     // caller supplied: colour or material means occupied, neither means
+diff --git a/tests/unit/test_ams_ad5x_ifs_module.cpp b/tests/unit/test_ams_ad5x_ifs_module.cpp
+index a16e6c71..973b4070 100644
+--- a/tests/unit/test_ams_ad5x_ifs_module.cpp
++++ b/tests/unit/test_ams_ad5x_ifs_module.cpp
+@@ -1646,6 +1646,139 @@ TEST_CASE("AD5X IFS takes the identity of a port past four from the frame that a
+     CHECK(rig.backend.get_slot_info(5).brand == "Elegoo");
+ }
+ 
++namespace {
++
++/// The edit command slot 2 is sent when its type becomes @p material.
++std::string command_for_type(LaneWriterRig& rig, const char* material) {
++    helix::SlotInfo info = rig.backend.get_slot_info(1);
++    info.material = material;
++    rig.backend.captured_gcodes.clear();
++    REQUIRE(helix::test::apply_edit(rig.backend, 1, info).success());
++    REQUIRE(rig.backend.captured_gcodes.size() == 1);
++    return rig.backend.captured_gcodes.front();
++}
++
++std::string param_of(const std::string& gcode, const std::string& name) {
++    const auto at = gcode.find(" " + name + "=");
++    if (at == std::string::npos) {
++        return "(absent)";
++    }
++    const auto from = at + name.size() + 2;
++    return gcode.substr(from, gcode.find(' ', from) - from);
++}
++
++} // namespace
++
++TEST_CASE("AD5X IFS keeps a type Kiln's module takes and the stock list lacks",
++          "[ams][ad5x_ifs][ifs_module][special_type]") {
++    LaneWriterRig rig(/*with_plugins=*/true);
++    rig.backend.fire_status(plugins_frame("1.12"));
++    rig.backend.fire_status(module_ifs_frame(0, {1, 2, 3, 4}));
++
++    SECTION("picked for a slot that holds another type") {
++        rig.backend.fire_status(materials_with_identity(4, 2, {{"type", "PLA"}}));
++        helix::ui::UpdateQueue::instance().drain_until_empty();
++        const std::pair<const char*, const char*> cases[] = {
++            {"PETG-HF", "PETG-HF"},
++            {"petg hf", "PETG-HF"},
++            {"PETG High Speed", "PETG-HIGH-SPEED"},
++            {"PC", "PC"},
++            {"PA-CF", "PA-CF"},
++            {"ASA", "ASA"},       // not its database neighbour ABS
++            {"PET-CF", "PET-CF"}, // not PETG: it prints 30 degrees hotter
++            {"PC-ABS", "PC-ABS"},
++            {"Nonsense", "NONSENSE"},
++            {"A type with a very long name", "A-TYPE-WITH-A-VE"},
++            // The same plastic still goes by the stock name.
++            {"petg", "PETG"},
++            {"PLA+", "PLA"},
++            {"Matte PLA", "PLA"},
++            {"TPU-95A", "TPU"},
++            {"Silk PLA", "SILK"},
++        };
++        for (const auto& [picked, sent] : cases) {
++            INFO(picked);
++            CHECK(param_of(command_for_type(rig, picked), "TYPE") == sent);
++        }
++    }
++    SECTION("held by the slot while another field is edited") {
++        for (const char* held : {"PETG-HF", "PLA+", "PA6-GF"}) {
++            INFO(held);
++            rig.backend.fire_status(materials_with_identity(4, 2, {{"type", held}}));
++            helix::ui::UpdateQueue::instance().drain_until_empty();
++            CHECK(rig.backend.get_slot_info(1).material == held);
++
++            helix::SlotInfo info = rig.backend.get_slot_info(1);
++            info.color_rgb = 0x112233;
++            rig.backend.captured_gcodes.clear();
++            REQUIRE(helix::test::apply_edit(rig.backend, 1, info).success());
++            REQUIRE(rig.backend.captured_gcodes.size() == 1);
++            const std::string& sent = rig.backend.captured_gcodes.front();
++            CHECK(param_of(sent, "TYPE") == held);
++            CHECK(param_of(sent, "COLOR") == "112233");
++            // Its temperature, set elsewhere, is the printer's to keep.
++            CHECK(param_of(sent, "TEMP") == "(absent)");
++        }
++    }
++}
++
++TEST_CASE("AD5X IFS sends the new spool's temperatures or clears the old one's",
++          "[ams][ad5x_ifs][ifs_module][special_type]") {
++    LaneWriterRig rig(/*with_plugins=*/true);
++    rig.backend.fire_status(plugins_frame("1.12"));
++    rig.backend.fire_status(module_ifs_frame(0, {1, 2, 3, 4}));
++    // 240 was set in the console: the slot's record here knows nothing of it.
++    rig.backend.fire_status(
++        materials_with_identity(4, 2, {{"type", "PETG-HF"}, {"temp", 240.0}, {"bed_temp", 70}}));
++    helix::ui::UpdateQueue::instance().drain_until_empty();
++    helix::SlotInfo info = rig.backend.get_slot_info(1);
++    rig.backend.captured_gcodes.clear();
++    const auto send = [&rig](const helix::SlotInfo& edit) {
++        REQUIRE(helix::test::apply_edit(rig.backend, 1, edit).success());
++        REQUIRE(!rig.backend.captured_gcodes.empty());
++        return rig.backend.captured_gcodes.back();
++    };
++
++    SECTION("a stock type with no temperature set takes the printer's own") {
++        info.material = "PLA";
++        info.nozzle_temp_min = info.nozzle_temp_max = info.bed_temp = 0;
++        const std::string sent = send(info);
++        CHECK(param_of(sent, "TYPE") == "PLA");
++        CHECK(param_of(sent, "TEMP") == "");
++    }
++    SECTION("a spool's own temperatures go with it, the bed's even when unchanged") {
++        info.material = "PLA";
++        info.spoolman_id = 42;
++        info.nozzle_temp_min = info.nozzle_temp_max = 215;
++        info.bed_temp = 70;
++        const std::string sent = send(info);
++        CHECK(param_of(sent, "TEMP") == "215");
++        CHECK(param_of(sent, "BED_TEMP") == "70");
++    }
++    SECTION("another spool of the same type does not keep the old one's") {
++        info.spoolman_id = 42;
++        info.nozzle_temp_min = info.nozzle_temp_max = 0;
++        // The printer has no temperature for PETG-HF: PETG's, not its default.
++        CHECK(param_of(send(info), "TEMP") == "245");
++    }
++    SECTION("a linked spool only the printer knows of is not another spool") {
++        rig.backend.fire_status(materials_with_identity(
++            4, 2, {{"type", "PETG-HF"}, {"temp", 240.0}, {"spool_id", 42}}));
++        helix::ui::UpdateQueue::instance().drain_until_empty();
++        info = rig.backend.get_slot_info(1);
++        REQUIRE(info.spoolman_id == 42);
++        info.color_rgb = 0x112233;
++        CHECK(param_of(send(info), "TEMP") == "(absent)");
++    }
++    SECTION("a cleared slot keeps none") {
++        info.material.clear();
++        info.nozzle_temp_min = info.nozzle_temp_max = info.bed_temp = 0;
++        const std::string sent = send(info);
++        CHECK(param_of(sent, "TYPE") == "");
++        CHECK(param_of(sent, "TEMP") == "");
++    }
++}
++
+ TEST_CASE("AD5X IFS compares a bed temperature edit with the one the firmware holds",
+           "[ams][ad5x_ifs][ifs_module][lane_writer]") {
+     LaneWriterRig rig(/*with_plugins=*/true);
+-- 
+2.52.0
+

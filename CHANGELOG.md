@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A slot keeps a special type such as PETG-HF** (AD5X; reported by goldfinv on Discord, thanks!). Changing such a slot on the touch screen, or picking a spool with such a type, turned it into PLA, and ASA into ABS. The type now stays as it is. A new spool or type also brings its own temperature, and a cleared slot keeps none; before, the old spool's could stay. Not tried on a printer yet.
+
 - **Set the filament load and unload speeds** (AD5X; asked for by goldfinv on Discord, thanks!). Type `IFS_SPEED TUBE=1800` in the console for the way through the tube, `NOZZLE=` for the push into the nozzle and `UNLOAD=` for the way out of the toolhead, in mm/min. They count from the next load on, stay after an update and win over the tuning; `IFS_SPEED` alone shows them, `RESET=1` goes back. Every load and unload now says its speeds in the console, and whether they are standard, tuned or set by you. Without a setting or tuning nothing changes. Not tried on a printer yet.
 
 - **A new spool feeds in at the tuned speed** (AD5X; reported by goldfinv on Discord, thanks!). After the IFS tuning, only slots whose distance was measured loaded at the tuned speed. Feeding in a new spool, and a slot that was empty during the tuning, stayed at the standard speed. If a new spool stalls at the tuned speed, it goes on at the standard one. Ejecting a spool uses the tuned speed too. Not tried on a printer yet.

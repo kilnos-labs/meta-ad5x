@@ -1,5 +1,7 @@
 # meta-ad5x
 
+> **Not used by the build yet.** Until the switch is done, please keep sending pull requests to [kiln-os](https://github.com/kilnos-labs/kiln-os). The text below describes how it works after the switch. The automatic check for pull requests comes with it too.
+
 [Kiln OS](https://github.com/kilnos-labs/kiln-os) for the Flashforge AD5X: everything that only this printer needs, in one place.
 
 ## What is here

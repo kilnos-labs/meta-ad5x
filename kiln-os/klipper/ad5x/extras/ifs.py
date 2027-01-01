@@ -324,6 +324,9 @@ class IfsError(Exception):
         Exception.__init__(self, msg)
         self.fault = fault
 
+class IfsTimeout(IfsError):
+    """The IFS was still at it when the time was up."""
+
 class IfsFault(IfsError):
     """The IFS reads its fault state (127) where it should be ready."""
 
@@ -2105,7 +2108,7 @@ class IFS:
     def _timeout_error(self, what, st):
         if st['FFS_state'] == STATE_HOMING:
             return IfsError("%s: IFS homing error (E0114)" % (what,))
-        return IfsError("%s timed out (state %d, stall %d)" % (
+        return IfsTimeout("%s timed out (state %d, stall %d)" % (
             what, st['FFS_state'], st.get('stall_state', 0)))
     def _mask(self, mask):
         return mask_channels(mask, len(self.channels))
@@ -2421,9 +2424,10 @@ class IFS:
         gets this error instead (the Rust port of klippy, stage 7 I3a)."""
         if self.is_mcu_mode and self.head_sensor is None:
             raise gcmd.error("IFS: " + self.NO_HEAD_MCU)
-    def _load(self, chan, length, speed, fast=None):
+    def _load(self, chan, length, speed, fast=None, total=False):
         """Feed slot chan to the toolhead at SPEED. fast: its first part,
-        (mm/min, mm or None for all the way), see _load_plan."""
+        (mm/min, mm or None for all the way), see _load_plan. total: a try
+        feeds LENGTH at most with that part, not after it."""
         if self.is_mcu_mode and self.head_sensor is None:
             raise IfsError("load channel %d: %s" % (chan, self.NO_HEAD_MCU),
                            fault=False)
@@ -2438,7 +2442,7 @@ class IFS:
         self.prefeed_short &= ~(1 << (chan - 1))
         self.not_fed &= ~(1 << (chan - 1))
         try:
-            return self._load_tries(chan, length, speed, fast)
+            return self._load_tries(chan, length, speed, fast, total)
         except IfsError as e:
             # Not stock: stock (and Kiln before) raised here with the lane
             # still fed, its tip in the 4-in-1 merge, where the next slot's
@@ -2456,16 +2460,18 @@ class IFS:
             raise
         finally:
             self.load_fed = False
-    def _load_tries(self, chan, length, speed, fast):
+    def _load_tries(self, chan, length, speed, fast, total):
         """_load's tries: the load and the retries after a back-off, those
         without the fast part."""
+        # mm after the fast part
+        rest = length - fast[1] if total and fast and fast[1] else length
         if self.is_mcu_mode:
             for attempt in range(self.load_retries + 1):
                 self._track("feeding", "loading", chan)
                 try:
                     if fast and self._fast_load(chan, length, *fast):
                         return self.last_status
-                    if not self._feed_until_head(chan, length, speed,
+                    if not self._feed_until_head(chan, rest, speed,
                                                  "load channel %d" % (chan,)):
                         # Nothing else stops the feeder: no stall detection
                         # on it (its TMC2209 has no StallGuard set up), so a
@@ -2478,7 +2484,7 @@ class IFS:
                     if attempt >= self.load_retries:
                         raise
                     self._note_load_retry(chan, e, attempt, fast and speed)
-                    fast = None
+                    fast, rest = None, length
                     self._unload_start(chan, self.backoff_length, self.unload_speed)
                     if not attempt:
                         self._clear_way(chan)
@@ -2489,7 +2495,7 @@ class IFS:
                 if fast and self._fast_load(chan, length, *fast):
                     return self.last_status
                 self._command("F10 C%d L%s S%s" % (
-                    chan, self._fmt_move(length), self._fmt_move(speed)))
+                    chan, self._fmt_move(rest), self._fmt_move(speed)))
                 self.load_fed = True
                 return self._wait_loaded(chan)
             except IfsError as e:
@@ -2497,7 +2503,7 @@ class IFS:
                     raise
                 # Stock recovery: reset, back the strand off, try again.
                 self._note_load_retry(chan, e, attempt, fast and speed)
-                fast = None
+                fast, rest = None, length
                 self._track("unloading", "unloading", chan)
                 self._request("F15")
                 self._command("F11 C%d L%s S%s" % (
@@ -3101,7 +3107,8 @@ class IFS:
         """Stock pre-feed of a new spool: F24, F10 L600 S1200, F112 when
         the IFS is done or the toolhead sensor sees filament (then F11
         L100 back off), F23, F39. Not stock: at the set or tuned speed; the
-        rest of a feed that stalls at a fast one at prefeed_speed."""
+        rest of a feed that stalls (or takes longer than the load limit) at a
+        fast one at prefeed_speed."""
         what = "pre-feed channel %d" % (chan,)
         logging.info("ifs: %s", what)
         # With another strand in the toolhead the sensor can't tell; then
@@ -3126,8 +3133,9 @@ class IFS:
                 raise
             logging.info("ifs: %s: %s", what, e)
             self.gcode.respond_info(
-                "IFS: slot %d stalled at %.0f mm/min, feeding on at %.0f"
-                % (chan, speed, self.prefeed_speed))
+                "IFS: slot %d %s at %.0f mm/min, feeding on at %.0f"
+                % (chan, "took too long" if isinstance(e, IfsTimeout)
+                   else "stalled", speed, self.prefeed_speed))
             speed = self.prefeed_speed
             self._request("F15")
             self._wait_ready(self.select_timeout, what, after_reset=True)
@@ -3743,9 +3751,9 @@ class IFS:
             if speed is not None:
                 return self._load(chan, length, speed)
             fast, rest, said = self._load_plan(chan)
-            if fast and fast[1] is not None:
-                fast = (fast[0], min(length, fast[1]))
-            return self._load(chan, length, rest, fast)
+            if fast and fast[1] is not None and fast[1] > length - 1.:
+                fast = (fast[0], None)  # (LENGTH ends within the fast part)
+            return self._load(chan, length, rest, fast, total=True)
         self._run_runout_off(feed, op="feed", target=chan)
     cmd_IFS_RETRACT_help = "Retract a channel and wait for the IFS (raw move)"
     def cmd_IFS_RETRACT(self, gcmd):

@@ -6712,6 +6712,18 @@ def set_speeds():
         head_after=1)
     ok &= check("IFS_FEED SPEED=: that speed, tuned or not",
                 moves == ["F10 C2 L300 S700"] and not said)
+    # (slot 2: 100 mm measured, 80 of them fast)
+    for length, want in ((90, ["F10 C2 L80 S2400", "F10 C2 L10 S1200"]),
+                         (80.5, ["F10 C2 L80.5 S2400"]),
+                         (30, ["F10 C2 L30 S2400"])):
+        moves, _, log = serial(
+            [old_spool, ("IFS_FEED", {"CHANNEL": 2, "LENGTH": length})],
+            tuned, dict(head, load_retries=1), head_after=99)
+        ok &= check("IFS_FEED LENGTH=%g: no more than that, fast part and "
+                    "rest together" % (length,),
+                    moves[:len(want)] == want
+                    and [m for m in moves if m.startswith("F10")][len(want):]
+                    == ["F10 C2 L%g S1200" % (length,)])
     _, said, log = serial([("IFS_TUNE_RESET", {}), ("IFS_SPEED", {})],
                           dict(tuned, **own))
     ok &= check("IFS_TUNE_RESET keeps the set speeds and says so",
@@ -6751,6 +6763,15 @@ def set_speeds():
                 and said[1:] == ["IFS: slot 2 stalled at 2400 mm/min, feeding "
                                  "on at 1200"]
                 and not any(e[0] == "info" and "failed" in e[1] for e in log))
+    # The sensor never reached: 300 mm take 7.5 s at 2400
+    moves, said, log = ready(
+        {"ifs_speed": 2400.}, dict(head, load_timeout=5, unload_timeout=8,
+                                   prefeed_length=300),
+        physics=["--sensor-dist", "900"])
+    ok &= check("new spool that takes too long at the tuned speed: said so",
+                [m.split()[3] for m in moves[:2]] == ["S2400", "S1200"]
+                and said[1:] == ["IFS: slot 2 took too long at 2400 mm/min, "
+                                 "feeding on at 1200"])
     moves, said, log = serial([("IFS_EJECT", {"SLOT": 2})], own, head_after=99)
     ok &= check("eject at the set speed, said",
                 moves == ["F11 C2 L1000 S1800"] and said == [
@@ -6771,6 +6792,21 @@ def set_speeds():
                  and "ifs_feeder MOVE=" in e[1]],
                 [e[1] for e in log if e[0] == "info" and "mm/min" in e[1]],
                 mod, log)
+    # (pre-fed to 60 mm of the 150)
+    for length, want in ((90, ["20 40", "40 40", "60 40", "80 40", "10 20"]),
+                         (30, ["10 40", "20 40", "30 40"])):
+        start = []
+        def prepare(mod):
+            mod.load_retries = mod.backoff_length = 0
+            start.append(len(mod.printer.log))
+        _, _, mod, log = mcu(
+            [("IFS_PREFEED", {"CHANNEL": 2}), prepare,
+             ("IFS_FEED", {"CHANNEL": 2, "LENGTH": length})], tuned)
+        moves = [e[1].split("MOVE=")[1].replace("SPEED=", "").rsplit(" ", 1)[0]
+                 for e in log[start[0]:] if "ifs_feeder MOVE=" in str(e[1])]
+        ok &= check("MCU IFS_FEED LENGTH=%d: no more than that, fast part and "
+                    "rest together" % (length,),
+                    [m for m in moves if m[0] != "-"] == want)
     fast = {"ifs_set_speed_tube": 3000.}
     tips = []
     def tip(mod):

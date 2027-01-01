@@ -4034,8 +4034,9 @@ class ZOffsetDuringPrint(unittest.TestCase):
         self.assertIn("_SET_GCODE_OFFSET Z=%s" % z, out)
         self.assertFalse(any(l.startswith("_SET_GCODE_OFFSET")
                              and "MOVE" in l for l in out))
-        self.assertLess(out.index("_PARK_END"),
-                        out.index("_SET_GCODE_OFFSET Z=%s" % z))
+        park = [i for i, l in enumerate(out) if l.split()[0] == "_PARK_END"]
+        self.assertEqual(len(park), 1)
+        self.assertLess(park[0], out.index("_SET_GCODE_OFFSET Z=%s" % z))
         self.assertEqual(sim.printer["gcode_macro _CHECK_Z_APPLY"]["drift"],
                          0)
         self.assertAlmostEqual(
@@ -4551,7 +4552,8 @@ class MotionReset(unittest.TestCase):
         for path, name, first_move in ((USER, "PRINT_START", "G28"),
                                        (AD5X, "PRINT_START", "G28"),
                                        (AD5X, "PRINT_END", "_PARK_END"),
-                                       (AD5X, "CANCEL_PRINT", "_PARK_END")):
+                                       (AD5X, "CANCEL_PRINT",
+                                        "_PARK_END CANCEL=1")):
             out = [x.strip() for x in render(
                 path, name, {"BED": "60", "EXTRUDER": "220"},
                 printer_state()).splitlines()]
@@ -4563,6 +4565,26 @@ class MotionReset(unittest.TestCase):
             if g1:
                 self.assertLess(out.index("_KILN_MOTION_RESET"), g1[0],
                                 (path, name))
+
+    def test_start_tells_the_end_fan_the_material(self):
+        # KILN_END_FAN's MATERIALS=: a start that names none forgets the
+        # last one
+        st = printer_state()
+        for given in ({}, {"MATERIAL": "ABS"}, {"MATERIAL": 'PLA "x" CF'}):
+            for there in (False, True):
+                st.pop("gcode_macro _KILN_END_FAN", None)
+                if there:
+                    st["gcode_macro _KILN_END_FAN"] = {}
+                out = [x for x in self.lines_of(USER, given, st)
+                       if x.startswith("_KILN_END_FAN")]
+                want = given.get("MATERIAL", "").replace('"', "")
+                self.assertEqual(out, ['_KILN_END_FAN MATERIAL="%s"' % want]
+                                 if there else [])
+
+    def lines_of(self, path, params, st):
+        return [x.strip() for x in render(
+            path, "PRINT_START", dict(params, BED="60", EXTRUDER="220"),
+            st).splitlines()]
 
     def wrapped(self, out, state):
         """The moves run between the config's limits and the caller's."""

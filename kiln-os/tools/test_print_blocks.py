@@ -474,7 +474,7 @@ class PowerOff(unittest.TestCase):
             if armed:
                 # after the cancel itself and the park (only the print
                 # top's STOP=1 may follow: Discord report #15)
-                for before in ("_CANCEL_PRINT_BASE", "_PARK_END"):
+                for before in ("_CANCEL_PRINT_BASE", "_PARK_END CANCEL=1"):
                     self.assertLess(out.index(before), out.index(sent[0]))
                 self.assertEqual(
                     out[out.index(sent[0]) + 1:], ["_KILN_PRINT_TOP STOP=1"])

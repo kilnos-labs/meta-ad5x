@@ -1,6 +1,6 @@
 # meta-ad5x
 
-> **Not used by the build yet.** Until the switch is done, please keep sending pull requests to [kiln-os](https://github.com/kilnos-labs/kiln-os). The text below describes how it works after the switch. The automatic check for pull requests comes with it too.
+> **In use from the next Kiln OS test version on.** Changes that belong here go here now, not to kiln-os. The automatic check for pull requests described below starts with that version too.
 
 [Kiln OS](https://github.com/kilnos-labs/kiln-os) for the Flashforge AD5X: everything that only this printer needs, in one place.
 
@@ -8,6 +8,8 @@
 
 - `meta-ad5x/`: the printer's Yocto layer: machine, images (main and recovery), its start-up and its boards' firmware.
 - `kiln-os/`: the printer's own Kiln OS files (Klipper settings, board files, patches), at the paths they have in kiln-os: `kiln-os/klipper/ad5x/` is `klipper/ad5x/` there. For example `kiln-os/buildroot/board/ad5x/`, `kiln-os/buildroot/patches/ad5x/`, `kiln-os/klipper/mcu-patches/ad5x/`.
+- `docs/ad5x/`: the printer's pages for users and developers. Release pages and install kits link to them here. kiln-os keeps a short page with a link at each old place.
+- `CHANGELOG.md`: what people using the printer will notice. Its new lines go into the release notes.
 - `scripts/ad5x-release-files.sh`: writes the AD5X's release files from a build.
 - `docs/ad5x-survey.md`: notes from the move to Yocto.
 - `kas/`: the kas file from the time the layer was a folder of kiln-yocto. The one a build uses is `kas/ad5x.yml` in [kiln-yocto](https://github.com/kilnos-labs/kiln-yocto).
@@ -15,7 +17,6 @@
 Not here:
 
 - Kiln OS itself (Klipper and Moonraker parts, the screen, plugins, tools every printer uses): [kiln-os](https://github.com/kilnos-labs/kiln-os).
-- The printer's pages for users: `docs/ad5x/` in kiln-os. Release pages and install kits link to them there.
 - The build's shared part (`meta-kiln`, the kas files, the release tools): [kiln-yocto](https://github.com/kilnos-labs/kiln-yocto).
 - What Flashforge's X2600 printers share (kernel, boot loader, recovery OS): [kiln-x2600](https://github.com/kilnos-labs/kiln-x2600).
 

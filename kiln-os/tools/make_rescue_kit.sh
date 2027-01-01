@@ -68,7 +68,7 @@ for f in ad5x_emmc_repair.py ad5x_emmc_image.py ad5x_usershare.py ad5x_netconsol
 	cp "$REPO/tools/$f" "$K/tools/"
 done
 cp "$REPO/u-boot/tools/ad5x_usbboot.py" "$REPO/u-boot/tools/ad5x_spl_image.py" "$K/u-boot/tools/"
-cp "$REPO/docs/ad5x/emmc-repair.md" "$K/docs/"
+cp "$REPO/printer-docs/meta-ad5x/ad5x/emmc-repair.md" "$K/docs/"
 cp "$REPO/u-boot/USB-BOOT.md" "$K/docs/"
 chmod 755 "$K"/tools/*.py "$K"/u-boot/tools/*.py
 

@@ -155,6 +155,11 @@
         "SET_PAUSE_NEXT_LAYER",
         "Pause next layer",
         0
+      ],
+      [
+        "KILN_END_FAN",
+        "Part fan after the print",
+        0
       ]
     ],
     "ad5x-light": [

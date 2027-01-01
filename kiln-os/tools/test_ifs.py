@@ -6910,7 +6910,7 @@ def set_speeds():
             # (short of the sensor: load_retries 0 still tries once at 1200)
             (30, ["10 40", "20 40", "30 40"], ["10 20", "20 20", "30 20"])):
         start = []
-        def prepare(mod):
+        def prepare(mod, start=start):
             mod.load_retries = mod.backoff_length = 0
             start.append(len(mod.printer.log))
         _, _, mod, log = mcu(

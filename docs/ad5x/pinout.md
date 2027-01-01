@@ -2,7 +2,7 @@
 
 All measurements were taken on the **FFP0303_Main_Board_V3.0.1** main board,
 dated 2025-05-16. Other board revisions may differ. The J28 notes in
-[boot-slots.md](../boot-slots.md) came from a different board,
+[boot-slots.md](https://github.com/kilnos-labs/kiln-os/blob/main/docs/boot-slots.md) came from a different board,
 **FFP0302_Main_Board_V3.0.1**; both boards have J28 with the same pin order
 (see section 1).
 
@@ -39,7 +39,7 @@ The two main board generations differ here: J28 is **fitted** on
 first-generation boards and **not fitted** on second-generation ones. On the
 FFP0303_Main_Board_V3.0.1 used for these measurements it is not fitted.
 
-Pin order, from the FFP0302 board (see [boot-slots.md](../boot-slots.md),
+Pin order, from the FFP0302 board (see [boot-slots.md](https://github.com/kilnos-labs/kiln-os/blob/main/docs/boot-slots.md),
 "J28: the OTG port"): a white 5-pin connector labelled `USB`, pins
 `GND`, `GND`, `P`, `N`, `5V` (P and N are D+ and D-). The order on the
 FFP0303 board was not checked against this.
@@ -119,7 +119,7 @@ PB2 and PB3 go nowhere else on the board: only to J19.
 A plugin that reads one of these pins as an input can turn on the X2600's
 own pull-up or pull-down when it opens the pin through the GPIO character
 device (both of Kiln's kernels, from the release after v1.3.0; issue
-#130): [plugin-api.md](../plugin-api.md), "GPIO pull-up and pull-down".
+#130): [plugin-api.md](https://github.com/kilnos-labs/kiln-os/blob/main/docs/plugin-api.md), "GPIO pull-up and pull-down".
 Kiln's device tree sets no pull on them, since a fixed one would apply to
 every use of the pin; an external pull-up (10 kΩ to 3.3 V) works on every
 release.
@@ -375,5 +375,5 @@ Both belong to the AD5M Pro, and neither is used on the AD5X.
   unknown. On alexshev86's display board it goes only to C9, which is not
   fitted and would tie it to GND.
 * Whether any display board revision uses pins 13 and 19.
-* Where the outside USB-C port that [boot-slots.md](../boot-slots.md) mentions
+* Where the outside USB-C port that [boot-slots.md](https://github.com/kilnos-labs/kiln-os/blob/main/docs/boot-slots.md) mentions
   is wired. It is not on alexshev86's display board.

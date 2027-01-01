@@ -44,7 +44,7 @@ line really is idle:
 - the first seconds of every start, before `S00ad5x-kernel` starts our
   kernel;
 - the **recovery OS**, which runs the stock kernel
-  ([recovery-os.md](../recovery-os.md));
+  ([recovery-os.md](https://github.com/kilnos-labs/kiln-os/blob/main/docs/recovery-os.md));
 - a main OS that fell back to the stock kernel after our kernel failed to
   start.
 
@@ -58,11 +58,11 @@ The SPL is the small first-stage boot loader. The boot ROM loads it from
 the eMMC (offset 0x4400); it sets up the clocks, the RAM and the eMMC,
 reads the boot flag and loads the kernel from slot A or B. Flashforge's
 SPL loads the kernel itself, so U-Boot proper, with its prompt and its
-"Hit any key to stop autoboot", never runs ([boot-slots.md](../boot-slots.md)).
+"Hit any key to stop autoboot", never runs ([boot-slots.md](https://github.com/kilnos-labs/kiln-os/blob/main/docs/boot-slots.md)).
 The SPL reads no input (its serial input routine is never called), so its
 console gives a log but no way to stop the boot.
 
-With Kiln's own boot loader ([own-boot-loader.md](../own-boot-loader.md))
+With Kiln's own boot loader ([own-boot-loader.md](https://github.com/kilnos-labs/kiln-x2600/blob/main/docs/own-boot-loader.md))
 the header shows Kiln's SPL and U-Boot at every start (Kiln's patches
 don't read PC6), and Ctrl-C or `kiln` within 2 s stops at U-Boot's prompt
 (`u-boot/README.md`).

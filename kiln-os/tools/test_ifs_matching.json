@@ -1,0 +1,588 @@
+[
+  {
+    "name": "white_and_light_gray_share_white_not_blue",
+    "slot_types": ["PLA", "PLA"],
+    "slot_colours": ["#FFFFFF", "#0000FF"],
+    "types": ["PLA", "PLA"],
+    "colours": ["#FFFFFF", "#F5F5F5"],
+    "expected": [1, 1],
+    "shared": true
+  },
+  {
+    "name": "red_and_dark_red_share_red_not_green",
+    "slot_types": ["PLA", "PLA"],
+    "slot_colours": ["#FF0000", "#00FF00"],
+    "types": ["PLA", "PLA"],
+    "colours": ["#FF0000", "#8B0000"],
+    "expected": [1, 1],
+    "shared": true
+  },
+  {
+    "name": "nearby_alternatives_can_use_distinct_slots",
+    "slot_types": ["PLA", "PLA"],
+    "slot_colours": ["#F0F0F0", "#F8F8F8"],
+    "types": ["PLA", "PLA"],
+    "colours": ["#F5F5F5", "#F6F6F6"],
+    "expected": [1, 2]
+  },
+  {
+    "name": "unused_exact_colour_does_not_take_active_slot",
+    "slot_types": ["PLA", "PLA"],
+    "slot_colours": ["#FF00FF", "#FFFFFF"],
+    "types": ["PLA", "PLA"],
+    "colours": ["#FF00FF", "#FF80FF"],
+    "used": ["0", "1"],
+    "expected": [1, 1]
+  },
+  {
+    "name": "unknown_material_still_prefers_its_nearest_colour",
+    "slot_types": ["PLA", "PETG"],
+    "slot_colours": ["#FFFFFF", "#000000"],
+    "types": ["?", "PETG"],
+    "colours": ["#000000", "#000000"],
+    "expected": [2, 2],
+    "shared": true
+  },
+  {
+    "name": "reported_pale_palette",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FF00F7",
+      "#FFEB3B",
+      "#00C8FF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FF80FF",
+      "#FFFF00",
+      "#89DCF8",
+      "#FFFFFF"
+    ],
+    "expected": [
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "name": "permuted_slots",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#00C8FF",
+      "#FF00F7",
+      "#FFEB3B"
+    ],
+    "types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FF80FF",
+      "#FFFF00",
+      "#89DCF8",
+      "#FFFFFF"
+    ],
+    "expected": [
+      3,
+      4,
+      2,
+      1
+    ]
+  },
+  {
+    "name": "far_alternative_does_not_force_distinct_slots",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#000000",
+      "#DDDDDD"
+    ],
+    "types": [
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#AAAAAA",
+      "#FFFFFF"
+    ],
+    "expected": [
+      2,
+      2
+    ],
+    "shared": true
+  },
+  {
+    "name": "material_precedes_colour",
+    "slot_types": [
+      "PETG",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FF00FF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA",
+      "PETG"
+    ],
+    "colours": [
+      "#FF00FF",
+      "#FFFFFF"
+    ],
+    "expected": [
+      2,
+      1
+    ]
+  },
+  {
+    "name": "same_known_filament_can_share",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FF00FF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "pla",
+      "PLA"
+    ],
+    "colours": [
+      "#F0F",
+      "ff00ff"
+    ],
+    "expected": [
+      1,
+      1
+    ]
+  },
+  {
+    "name": "unused_tools_do_not_reserve_slots",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#FFEB3B",
+      "#00C8FF",
+      "#FF00F7"
+    ],
+    "types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FFFFFF",
+      "#FFFF00",
+      "#00C8FF",
+      "#FF80FF"
+    ],
+    "used": [
+      "1",
+      "0",
+      "0",
+      "0"
+    ],
+    "expected": [
+      1,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "no_metadata_keeps_slot_order",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#FFFFFF",
+      "#FFFFFF",
+      "#FFFFFF"
+    ],
+    "loaded": [
+      2,
+      4
+    ],
+    "types": [],
+    "colours": [],
+    "expected": [
+      2,
+      4,
+      2,
+      4
+    ]
+  },
+  {
+    "name": "no_colours_does_not_merge_unknowns",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#FFFFFF",
+      "#FFFFFF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "colours": [],
+    "expected": [
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "name": "invalid_colours_do_not_merge_unknowns",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#FFFFFF",
+      "#FFFFFF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "bad colour",
+      "bad colour",
+      "bad colour",
+      "bad colour"
+    ],
+    "expected": [
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "name": "partial_metadata",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FF00F7",
+      "#FFEB3B",
+      "#00C8FF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#FFFFFF"
+    ],
+    "expected": [
+      4,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "name": "material_shortage_warns_not_wrong_material",
+    "slot_types": [
+      "PLA",
+      "PETG"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#000000"
+    ],
+    "types": [
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FFFFFF",
+      "#000000"
+    ],
+    "expected": [
+      1,
+      1
+    ],
+    "shared": true
+  },
+  {
+    "name": "fewer_loaded_slots_warn",
+    "slot_types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FF00F7",
+      "#FFEB3B",
+      "#00C8FF",
+      "#FFFFFF"
+    ],
+    "loaded": [
+      2,
+      4
+    ],
+    "types": [
+      "PLA",
+      "PLA",
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FF80FF",
+      "#FFFF00",
+      "#89DCF8",
+      "#FFFFFF"
+    ],
+    "expected": [
+      4,
+      2,
+      4,
+      4
+    ],
+    "shared": true
+  },
+  {
+    "name": "same_colour_different_materials_distinct",
+    "slot_types": [
+      "PETG",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA",
+      "PETG"
+    ],
+    "colours": [
+      "#FFFFFF",
+      "#FFFFFF"
+    ],
+    "expected": [
+      2,
+      1
+    ]
+  },
+  {
+    "name": "unknown_slot_is_not_used_just_to_force_uniqueness",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      null,
+      "#FF00FF"
+    ],
+    "types": [
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FF00FF",
+      "#FFFFFF"
+    ],
+    "expected": [
+      2,
+      2
+    ],
+    "shared": true
+  },
+  {
+    "name": "unknown_requested_material_keeps_fallback_policy",
+    "slot_types": [
+      "PETG",
+      "PETG"
+    ],
+    "slot_colours": [
+      "#FF00FF",
+      "#FFFFFF"
+    ],
+    "types": [
+      "PLA",
+      "PLA"
+    ],
+    "colours": [
+      "#FF00FF",
+      "#FFFFFF"
+    ],
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "green_takes_bright_green_not_sky_blue",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#00FF00",
+      "#56B7E6"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#00AE42"
+    ],
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "dark_red_takes_red_not_dark_green",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FF0000",
+      "#164B35"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#8B0000"
+    ],
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "light_blue_takes_white_not_light_pink",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#FFFFFF",
+      "#F8B8C8"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#89DCF8"
+    ],
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "red_takes_black_not_bright_green",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#000000",
+      "#00FF00"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#C12E1F"
+    ],
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "brown_takes_black_not_bright_green",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#000000",
+      "#00FF00"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#9D432C"
+    ],
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "dark_gray_takes_black_not_yellow",
+    "slot_types": [
+      "PLA",
+      "PLA"
+    ],
+    "slot_colours": [
+      "#000000",
+      "#FEC600"
+    ],
+    "types": [
+      "PLA"
+    ],
+    "colours": [
+      "#545454"
+    ],
+    "expected": [
+      1
+    ]
+  }
+]

@@ -1,0 +1,26 @@
+# The tests in this repository, by printer: one line per test, as in
+# kiln-os's tools/tests.list (what the columns mean is at its top).
+test_ad5x_nozzle_prepare.py ad5x
+test_patch_clean.py         ad5x
+test_ifs_matching.py        ad5x
+test_install_lib.py         all
+test_ad5x_emmc_repair.py       -
+test_ad5x_envelope.py          -
+test_ad5x_memtest.sh           -
+test_ad5x_rescue.py            -
+test_ad5x_weight.py            -
+test_ad5x_zestimate.py         -
+test_cut_calibrate.py          -
+test_heater_idle.py            -
+test_ifs.py                    -
+test_ifs_flash.sh              -
+test_ifs_templates.py          -
+test_pause_park.py             -
+test_print_blocks.py           -
+test_print_start.py            -
+test_print_temps.py            -
+test_progress.sh               -
+test_quick_actions.py          -
+test_recovery_pins.sh          -
+test_restore_stock.sh          -
+test_touch_cal.sh              -

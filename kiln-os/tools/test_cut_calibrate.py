@@ -31,14 +31,17 @@ gcode_macro and gcode_move, with a stand-in cutter lever, and check:
 
 usage: test_cut_calibrate.py <path to klipper/klippy>
        test_cut_calibrate.py <path to klipper/klippy> --simulate N [SEED]
-         N random printers and N/4 broken ones, and the numbers
+         N random printers near the two measured ones, N far from them and
+         N/4 broken ones, and the numbers
 
 The toolhead only records moves; M400, G4, RESPOND (recorded), M106,
 SET_FILAMENT_SENSOR and M83/G1 E are as Klipper's or no-ops;
 SET_VELOCITY_LIMIT sets the limits printer.toolhead reports; SAVE_VARIABLE
 parses its value as Klipper's save_variables does (without a file). The
-lever's shape is known from one printer only: what it does past X 2.7 is
-that curve drawn on, and the other printers are made up.
+lever's shape is known from two printers, from one down to X 2.7, from the
+other down to X -1.15, where the sensor's range ends; past that it is drawn
+on, and where the lever really stops nobody has seen. The other printers
+are made up.
 """
 import ast
 import logging
@@ -101,6 +104,49 @@ CURVES = {n: fitted(n, x0, k) for n, x0, k in (
     (1.2, -1.35, 0.663), (1.6, -2.60, 1.69), (2.0, -3.85, 4.84),
     (2.8, -6.35, 51.5), (3.2, -7.60, 186.), (4.0, -10.15, 2.85e3),
     (4.8, -12.75, 5.26e4))}
+
+# A second printer, measured with MEASURE=1 on 2027-01-01 (X, reading; rest
+# 0.4851). Its cut is at X -2.0 and works; the scan ended at the end of the
+# sensor's range. Both printers' readings fit the same shape (n 4.4); the
+# second's, used down to X 2.7 only, give that end within 0.05 mm
+SECOND_REST = 0.4851
+SECOND = [tuple(map(float, p.split())) for p in """
+    14.00 0.4855  13.50 0.4854  13.00 0.4852  12.50 0.4853  12.00 0.4854
+    11.50 0.4866  11.00 0.4882  10.50 0.4893  10.00 0.4914  9.50 0.4936
+    9.00 0.4956  8.50 0.4978  8.00 0.5013  7.50 0.5042  7.00 0.5081
+    6.50 0.5131  6.00 0.5182  5.50 0.5240  5.00 0.5317  4.50 0.5403
+    4.00 0.5510  3.80 0.5553  3.60 0.5603  3.40 0.5655  3.20 0.5715
+    3.00 0.5775  2.80 0.5847  2.60 0.5918  2.40 0.6001  2.20 0.6085
+    2.00 0.6184  1.90 0.6227  1.80 0.6285  1.70 0.6340  1.60 0.6398
+    1.50 0.6454  1.40 0.6517  1.30 0.6583  1.20 0.6653  1.10 0.6721
+    1.00 0.6789  0.90 0.6878  0.85 0.6914  0.80 0.6958  0.75 0.6996
+    0.70 0.7039  0.65 0.7078  0.60 0.7125  0.55 0.7173  0.50 0.7223
+    0.45 0.7275  0.40 0.7326  0.35 0.7377  0.30 0.7428  0.25 0.7477
+    0.20 0.7532  0.15 0.7594  0.10 0.7653  0.05 0.7714  0.00 0.7775
+    -0.05 0.7837  -0.10 0.7897  -0.15 0.7960  -0.20 0.8026  -0.25 0.8097
+    -0.30 0.8174  -0.35 0.8244  -0.40 0.8322  -0.45 0.8399  -0.50 0.8476
+    -0.55 0.8550  -0.60 0.8632  -0.65 0.8722  -0.70 0.8814  -0.75 0.8902
+    -0.80 0.8994  -0.85 0.9088  -0.90 0.9181  -0.95 0.9271  -1.00 0.9367
+    -1.05 0.9483  -1.10 0.9593  -1.15 0.9703
+""".strip().replace("\n", "  ").split("  ") if p.strip()]
+
+
+def second(x):
+    """The second printer's rise over X: its readings, on past the last one
+    as the fit goes (b 0.4742, x0 -10.85)"""
+    def fit(x):
+        return 1.09e4 * max(x + 10.85, 0.05) ** -4.4
+    if x >= SECOND[0][0]:
+        return 0.
+    for (x1, v1), (x2, v2) in zip(SECOND, SECOND[1:]):
+        if x >= x2:
+            return v1 + (v2 - v1) * (x1 - x) / (x1 - x2) - SECOND_REST
+    x2, v2 = SECOND[-1]
+    return v2 - SECOND_REST + fit(x) - fit(x2)
+
+
+CURVES[4.4] = fitted(4.4, -11.45, 1.202e4)
+CURVES["second"] = second
 
 
 class Lever:
@@ -501,7 +547,7 @@ class Calibrate(unittest.TestCase):
         return m
 
     def test_stand_in_is_the_measured_curve(self):
-        for n in CURVES:
+        for n in [n for n in CURVES if n != "second"]:
             lever = Lever(n=n)
             for x, v in self.MEASURED:
                 self.assertAlmostEqual(lever.clean(x), v, delta=0.002,
@@ -510,7 +556,7 @@ class Calibrate(unittest.TestCase):
     def test_the_printer_of_issue_120(self):
         # X -1.5 works there, X -2.4 skipped. Whichever fit goes on right
         # past X 2.7, and with offset 0.1 (its unit.cfg then) or 1.0
-        for n in (2.8, 3.2, 4.0, 4.8):
+        for n in (2.8, 3.2, 4.0, 4.4, 4.8):
             m, cal = self.found(Lever(n=n, bottom=-1.8), unit_x=0.1)
             self.assertTrue(-2.0 < cal["x"] <= -1.5, (n, cal))
             self.assertEqual(cal["end"], "range")
@@ -519,6 +565,15 @@ class Calibrate(unittest.TestCase):
         # Offset 1.0: no deeper than X -1.5
         m, cal = self.found(Lever(n=2.8, bottom=-1.8), unit_x=1.0)
         self.assertEqual(cal["x"], -1.5)
+
+    def test_the_second_printer(self):
+        lever = Lever(n="second", base=SECOND_REST, bottom=-2.2)
+        for x, v in SECOND:
+            self.assertAlmostEqual(lever.clean(x), v, delta=0.0006)
+        m, cal = self.found(lever, unit_x=0.5)
+        # As on the printer: the same end, the same cut
+        self.assertAlmostEqual(cal["bottom"], -1.15, delta=0.051)
+        self.assertEqual((cal["end"], cal["x"]), ("range", -1.5))
 
     def test_stop_before_the_sensors_end(self):
         for kw in ({"gain": 0.4}, {"gain": -0.4}, {"gain": 0.6, "top": 0.89},
@@ -709,11 +764,30 @@ class Failures(unittest.TestCase):
         self.assertEqual(m.run("_KILN_CUT_CAL_RESCUE"), [])
 
 
+def draw_near(rng):
+    """A printer like the two measured ones. They differ by 0.3 mm or 5 %
+    in the reading; drawn here: up to 0.5 mm and 15 %. Guessed: the lever's
+    stop, up to 0.9 mm past the end of the sensor's range (the first
+    printer skips 0.9 mm past it, the second cuts well 0.85 mm past it;
+    nobody has seen the stop itself)"""
+    lever = Lever(n=rng.choice((4.4, "second")), shift=rng.uniform(-0.5, 0.5),
+                  gain=rng.uniform(0.85, 1.15), base=rng.uniform(0.475, 0.505),
+                  bottom=-9., top=rng.uniform(0.985, 0.9985),
+                  soft=rng.uniform(0., 0.1), noise=10 ** rng.uniform(-4., -3.4),
+                  drift=rng.uniform(-0.002, 0.002), back=rng.uniform(0., 0.1),
+                  seed=rng.random())
+    lever.low = 1. - lever.top
+    lever.bottom = lever.visible_end() - rng.uniform(0., 0.9)
+    return lever, rng.choice((0., 0., 0., 0.5))
+
+
 def draw(rng, fault=None):
-    """A printer: the curve moved, scaled and drawn on in other ways; the
-    lever's stop anywhere around the cut; noise, drift, play"""
+    """A printer far from the two measured: the curve moved, scaled and
+    drawn on in other ways; the lever's stop anywhere around the cut;
+    noise, drift, play"""
     base = rng.uniform(0.44, 0.55)
-    kw = dict(n=rng.choice(sorted(CURVES)), shift=rng.uniform(-1.0, 1.0),
+    kw = dict(n=rng.choice(sorted(CURVES, key=str)),
+              shift=rng.uniform(-1.0, 1.0),
               gain=rng.uniform(0.35, 1.6) * rng.choice((1, 1, 1, -1)),
               base=base, bottom=rng.uniform(-3.0, -0.8),
               top=rng.uniform(0.93, 0.9985), soft=rng.uniform(0., 0.1),
@@ -732,9 +806,9 @@ FAULTS = ("missing", "railed", "floating", "freeze", "down", "jump",
           "glitch", "slip", "block")
 
 
-def one(rng, machines, fault=None):
+def one(rng, machines, fault=None, near=False):
     """One printer calibrated: what came out, as a dict"""
-    lever, unit_x = draw(rng, fault)
+    lever, unit_x = draw_near(rng) if near else draw(rng, fault)
     m = machines.get(unit_x)
     if m is None:
         m = machines[unit_x] = Machine(unit_x=unit_x)
@@ -788,8 +862,8 @@ def wrong(r):
 class Simulation(unittest.TestCase):
     def test_random_printers(self):
         rng, machines, saved = random.Random(120), {}, 0
-        for _ in range(80):
-            r = one(rng, machines)
+        for i in range(80):
+            r = one(rng, machines, near=i % 2 == 0)
             self.assertEqual(wrong(r), "", vars(r["lever"]))
             saved += r["cal"] is not None
         self.assertGreater(saved, 30)
@@ -808,11 +882,11 @@ def simulate(count, seed=1):
                 (name,) + tuple(v[min(len(v) - 1, int(len(v) * q))]
                                 for q in (0., .05, .5, .95, 1.))))
     rng, machines, bad = random.Random(seed), {}, 0
-    for broken in (False, True):
-        runs = [one(rng, machines, FAULTS[i % len(FAULTS)] if broken else None)
-                for i in range(count // 4 if broken else count)]
-        print("%d %s printers" % (len(runs),
-                                  "broken" if broken else "healthy"))
+    for kind in ("near the two measured", "far from them", "broken"):
+        runs = [one(rng, machines, FAULTS[i % len(FAULTS)]
+                    if kind == "broken" else None, kind.startswith("near"))
+                for i in range(count // 4 if kind == "broken" else count)]
+        print("%d printers, %s" % (len(runs), kind))
         ends = {}
         for r in runs:
             k = (r["fault"] or "", "saved " + r["cal"]["end"] if r["cal"]
@@ -831,11 +905,12 @@ def simulate(count, seed=1):
         print("  mm: least / 5 % / middle / 95 % / most")
         stats("end found - end the sensor shows",
               [r["cal"]["bottom"] - r["end"] for r in cals])
-        for kind in ("stop", "range"):
-            stats("cut saved - lever's stop (%s)" % kind,
+        for end in ("stop", "range"):
+            stats("cut saved - lever's stop (%s)" % end,
                   [r["cal"]["x"] - r["lever"].bottom + r["lever"].back
                    for r in cals
-                   if r["cal"]["end"] == kind])
+                   if r["cal"]["end"] == end])
+        stats("cut saved", [r["cal"]["x"] for r in cals])
         stats("pushed past that end", [r["over"] for r in runs])
         stats("deepest X - limit", [r["deepest"] - r["limit"] for r in runs])
         stats("readings", [r["readings"] for r in runs])

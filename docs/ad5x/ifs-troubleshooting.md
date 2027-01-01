@@ -40,7 +40,10 @@ correction (`CutXOffset`/`CutYOffset`), which Kiln reads once into
 
 **The head jerks back at the cut, or the lever stays down after it**
 (issue #120): the head pushes past the lever's end, and the X motors
-skip. Let the printer find where the lever ends:
+skip. Let the printer find where the lever ends. Only do this if your
+printer shows one of these: if it cuts well, leave the cut as it is. On a
+printer whose cut works at X -2.0 the calibration proposed X -1.5, and
+nobody has tried whether that still cuts through there.
 
 1. Unload the filament from the toolhead (the blade would cut it), with
    no print running. Check that the nozzle is empty: the toolhead sensor
@@ -49,7 +52,7 @@ skip. Let the printer find where the lever ends:
    if needed, goes to X 20 by the lever, reads the cutter sensor there,
    then steps into the lever from X 14 and reads after each step: 0.5 mm
    at a time at first, 0.05 mm where the lever gets close to its end. That
-   takes about a minute. It ends at Y 10 and homes X again. A clunk or a
+   takes about two and a half minutes with homing. It ends at Y 10 and homes X again. A clunk or a
    jerk means the motors skipped: don't go on, report it.
 3. Look at the last lines in the console: every X with its reading, and
    what came out.
@@ -73,10 +76,11 @@ skip. Let the printer find where the lever ends:
 What the sensor can and can't tell: a magnet in the lever comes closer to
 it, so the reading rises slowly at first and ever faster towards the end
 (on the printer of issue #120 from 0.495 at rest to 0.998 with the lever
-held down by hand). Some sensors reach the end of their range before the
-lever does. The cut is then put 0.2 mm past that point, at most 1 mm
-before the standard one (X -1.5), and the message says that the lever may
-go further. So step 5 matters: a cut that is too shallow doesn't go
+held down by hand). On both printers measured so far the sensor reaches
+the end of its range near the lever's end, and can't tell how far the
+lever goes after that. The cut is then put 0.2 mm past that point, at most
+1 mm before the standard one (X -1.5), and the message says that the lever
+may go further. So step 5 matters: a cut that is too shallow doesn't go
 through. Then use `RESET=1`, or set the cut by hand with `cut_x_offset`
 (0.5 puts it at X -2.0, 1.0 at X -1.5).
 

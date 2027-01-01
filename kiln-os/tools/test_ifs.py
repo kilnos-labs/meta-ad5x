@@ -2336,7 +2336,7 @@ def main():
             return request(cmd)
         mod._request = req
         feed = mod._feed_until_head
-        def feed_until_head(chan, length, speed, what):
+        def feed_until_head(chan, length, speed, what, *a):
             if chan == 1:
                 # at 4: the settling run, 2 runs at 1200, then out at 1500
                 pulled["feeds"] += 1
@@ -2344,7 +2344,7 @@ def main():
                     pulled["out"] = True
                 if pulled["out"]:
                     return False
-            return feed(chan, length, speed, what)
+            return feed(chan, length, speed, what, *a)
         mod._feed_until_head = feed_until_head
         query = mod._query_status
         def query_status():

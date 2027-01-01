@@ -39,62 +39,70 @@ correction (`CutXOffset`/`CutYOffset`), which Kiln reads once into
 `cut_x_offset` - 2.5).
 
 **The head jerks back at the cut, or the lever stays down after it**
-(issue #120): the head pushes past the point where the lever bottoms
-out, and the X motors skip. Find where the lever really bottoms out on
-your printer:
+(issue #120): the head pushes past the lever's end, and the X motors
+skip. Let the printer find where the lever ends:
 
 1. Unload the filament from the toolhead (the blade would cut it), with
    no print running. Check that the nozzle is empty: the toolhead sensor
    is not always right.
-2. With the head away from the lever, run `GET_CUT_VALUE`, then press
-   the lever slowly by hand, to half way and all the way down, with a
-   `GET_CUT_VALUE` at each. The value should change clearly (by much
-   more than 0.03) and keep changing until the lever is fully down. If
-   it stops changing before that, don't save a calibration: the cut it
-   finds would be too shallow to go through.
-3. `KILN_CUT_CALIBRATE SHOW=1` shows the cut X in use (normally -2.50).
-4. Run `KILN_CUT_CALIBRATE SAVE=0 VERBOSE=1`: it measures without
-   saving. The printer homes if needed, moves to X 20 by the lever, reads
-   the cutter sensor there, then steps into the lever at 10 mm/s, 0.2 mm
-   at a time until the reading starts to change, then 0.1 mm at a time.
-   Where the reading stops changing, the lever has bottomed out. The cut
-   X is that point 0.2 mm deeper (`MARGIN=` 0 to 0.5 changes it). It
-   takes about a minute; each step prints its X and reading. It ends at
-   Y 10 and homes X again. A clunk or a jerk means the motors skipped:
-   don't save, report it.
-5. The reading where it bottomed out should be the one you saw with the
-   lever fully down in step 2. Run step 4 again: the two results should
-   agree within 0.1 mm.
-6. `KILN_CUT_CALIBRATE VERBOSE=1` saves it (`cut_calibration` in
-   `variables.cfg`), and every cut uses it from then on. It stays through
-   updates and isn't reset by the setup wizard. If you change
-   `cut_x_offset` in `unit.cfg` later, the cut goes back to that one
-   until you calibrate again.
-7. Load a slot and change colour once outside a print: the strand should
+2. Run `KILN_CUT_CALIBRATE MEASURE=1`. It only measures. The printer homes
+   if needed, goes to X 20 by the lever, reads the cutter sensor there,
+   then steps into the lever from X 14 and reads after each step: 0.5 mm
+   at a time at first, 0.05 mm where the lever gets close to its end. That
+   takes about a minute. It ends at Y 10 and homes X again. A clunk or a
+   jerk means the motors skipped: don't go on, report it.
+3. Look at the last lines in the console: every X with its reading, and
+   what came out.
+   - "the lever stops at X ..." or "the sensor reaches the end of its
+     range at X ...": go on with step 4.
+   - "the lever still moves at X ...": your cut does not push past the
+     lever's end. There is nothing to correct.
+   - an error: see below.
+4. `KILN_CUT_CALIBRATE` measures again and saves the cut 0.2 mm past the
+   lever's end (`MARGIN=` 0 to 0.5 changes that), as `cut_calibration` in
+   `variables.cfg`. The result should be within 0.1 mm of step 2's. Every
+   cut uses it from then on. It stays through updates and isn't reset by
+   the setup wizard. If you change `cut_x_offset` in `unit.cfg` later, the
+   cut goes back to that one until you calibrate again.
+5. Load a slot and change colour once outside a print: the filament should
    be cut through and the head should not jerk. If not,
    `KILN_CUT_CALIBRATE RESET=1` goes back to `unit.cfg`'s cut.
 
-For a careful first run, `SET_GCODE_VARIABLE MACRO=_KILN_CUT_CAL
-VARIABLE=past VALUE=0.5` before step 4 keeps the scan within 0.5 mm of
-the cut X in use (until Klipper restarts).
+`KILN_CUT_CALIBRATE SHOW=1` shows the cut X in use (normally -2.50).
 
-It stops, backs the head off the lever and saves nothing when:
+What the sensor can and can't tell: a magnet in the lever comes closer to
+it, so the reading rises slowly at first and ever faster towards the end
+(on the printer of issue #120 from 0.495 at rest to 0.998 with the lever
+held down by hand). Some sensors reach the end of their range before the
+lever does. The cut is then put 0.2 mm past that point, at most 1 mm
+before the standard one (X -1.5), and the message says that the lever may
+go further. So step 5 matters: a cut that is too shallow doesn't go
+through. Then use `RESET=1`, or set the cut by hand with `cut_x_offset`
+(0.5 puts it at X -2.0, 1.0 at X -1.5).
 
-- the reading never changes up to the cut X the printer already uses
-  (the sensor does not see the lever; it never pushes deeper than that
-  in this case);
-- the lever keeps moving 1.5 mm past that cut X without bottoming out;
-- the lever is already touched at the start (X 4);
-- the cut X it finds is more than 1.5 mm deeper or 0.5 mm shallower than
-  that cut X;
-- the reading has not gone back to where it was at X 20 after the head
-  left the lever (the lever may be stuck down: check it by hand).
+The head never goes deeper than the cut in `unit.cfg`, nor deeper than the
+standard X -2.5, and no deeper cut is saved. It stops, backs off the lever
+and saves nothing when:
+
+- the sensor is at the end of its range or unsteady before the head is
+  near the lever (lever down, sensor not connected);
+- no change is seen by X 2, or too little to tell where the lever ends;
+- the reading falls back or jumps (the lever or the motors slipped);
+- the lever stops far too early (something blocks it), or so early that
+  the cut would be more than 1.5 mm before the standard one or
+  `unit.cfg`'s;
+- the reading has not gone back after the head left the lever (the lever
+  may be stuck down: check it by hand).
+
+An error in the middle of the run also takes the head off the lever. For a
+report, `MEASURE=1` prints the readings in every case.
 
 It is refused with filament in the toolhead, during a print or a pause,
 while the IFS is busy, and when a `_KILN_CUT_CAL` setting in `local.cfg`
 is out of range. `RESET=1` is refused during a print or a pause. The X
 and Y motor currents are not changed, and the speed factor is 100 % for
 the run (yours comes back after it).
-The settings (start X, steps, margin, limits, thresholds) are the
-variables of `[gcode_macro _KILN_CUT_CAL]` in `ad5x.cfg`; `local.cfg`
-can change them.
+The settings (first X, margin, limits, thresholds) are the variables of
+`[gcode_macro _KILN_CUT_CAL]` in `ad5x.cfg`; `local.cfg` can change them.
+The old ones (`start_x`, `coarse`, `step`, `past`, `flat_min`,
+`flat_steps`) no longer do anything.

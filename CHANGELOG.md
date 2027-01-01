@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A slot keeps a special type such as PETG-HF** (AD5X; reported by goldfinv on Discord, thanks!). Changing such a slot on the touch screen, or picking a spool with such a type, turned it into PLA, and ASA into ABS. The type now stays as it is. A new spool or type also brings its own temperature, and a cleared slot keeps none; before, the old spool's could stay. Not tried on a printer yet.
+- **The slot you pick before a print is used** (AD5X; reported by goldfinv on Discord, thanks!). When the printer matches the file's colors to the loaded slots (`IFS_MAP_MODE MODE=loaded`, or a file made for zMod), it replaced a slot you had picked on the screen's print page or with `IFS_MAP_TOOL` in the console. Now your pick stays for that print, and only the tools you didn't pick are matched. The console says it at the print's start.
 
 - **Set the filament load and unload speeds** (AD5X; asked for by goldfinv on Discord, thanks!). Type `IFS_SPEED TUBE=1800` in the console for the way through the tube, `NOZZLE=` for the push into the nozzle and `UNLOAD=` for the way out of the toolhead, in mm/min. They count from the next load on, stay after an update and win over the tuning; `IFS_SPEED` alone shows them, `RESET=1` goes back. Every load and unload now says its speeds in the console, and whether they are standard, tuned or set by you. Without a setting or tuning nothing changes. Not tried on a printer yet.
 

@@ -37,6 +37,7 @@ def check(what, good):
 
 class Printer(ifs.IFS):
     """An IFS with these slots loaded and this file printing."""
+    picks = print_picks = {}        # (slots picked before the print)
     def __init__(self, case):
         slots = list(zip(case["slot_types"], case["slot_colours"]))
         self.materials = [{"type": t or None, "color": c} for t, c in slots]
@@ -164,6 +165,18 @@ def main():
             good &= (len(set(got)) == len(costs) and abs(best - sum(
                 row[j] for row, j in zip(costs, got))) < 1e-9)
     ok &= check("assignment: as trying every choice (500 random)", good)
+    # T1's slot picked before the print: it keeps no slot from T0, which
+    # takes its nearest (2) instead of leaving it to T1
+    picked = Printer({"slot_types": ["PLA"] * 3,
+                      "slot_colours": ["#F0F0F0", "#F8F8F8", "#FF0000"],
+                      "types": ["PLA"] * 2,
+                      "colours": ["#F5F5F5", "#F6F6F6"], "used": [1, 1]})
+    picked._map_loaded()
+    ok &= check("two grays: a slot each", picked.tool_map[:2] == [1, 2])
+    picked.picks = {1: 3}
+    picked._map_loaded()
+    ok &= check("one of them picked: the other its nearest",
+                picked.tool_map[:2] == [2, 3])
     empty = Printer({"slot_types": ["PLA"], "slot_colours": ["#FFFFFF"],
                      "loaded": []})
     empty.tool_map = [7]

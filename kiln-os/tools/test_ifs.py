@@ -1727,8 +1727,8 @@ def main():
 
     # 13c2a. IFS_MAP_TOOL as the file's first line, before any status read or
     # poll has seen the print (kiln-host PR #2): loaded mode maps T0 PLA to
-    # slot 3 first and the file's own line stands. RESET=1 too. A map sent
-    # before the print starts still gives way to the print's own.
+    # slot 3 first and the file's own line stands. RESET=1 too. A slot picked
+    # before the print starts stands as well, for the tool it names.
     def map_first_case(params, in_file=True):
         fd, path = tempfile.mkstemp(suffix=".gcode")
         with os.fdopen(fd, "w") as f:
@@ -1758,9 +1758,119 @@ def main():
     ok &= check("IFS_MAP_TOOL RESET=1 as the file's first line stands",
                 maps == [{"0": 1, "1": 2, "2": 3, "3": 4}] * 2)
     maps, mod = map_first_case({"TOOL": 0, "SLOT": 1}, in_file=False)
-    ok &= check("IFS_MAP_TOOL before the print starts: the print's own map "
-                "replaces it (loaded mode)",
-                maps[0]["0"] == 3 and maps[1] == maps[0])
+    ok &= check("IFS_MAP_TOOL before the print starts: the pick stands, the "
+                "other tools as the file's colours (loaded mode)",
+                maps[0] == maps[1] and maps[0]["0"] == 1
+                and maps[0]["1"] == 3)
+
+    # 13c2b. Slots picked before a print (loaded mode), Discord report #28:
+    # for the next print only, and only what the user picked. Slots 1-3 have
+    # filament; the file's T0 and T1 match slot 3.
+    def picks_case(*steps, objects=None):
+        fd, path = tempfile.mkstemp(suffix=".gcode")
+        with os.fdopen(fd, "w") as f:
+            f.write('; filament_type = PLA;PLA\n'
+                    '; filament_colour = "#111111;#111111"\n')
+        objs = {"virtual_sdcard": FakeSdcard(path),
+                "print_stats": PrintStats("standby")}
+        objs.update(objects or {})
+        log, st, wire = run_case(
+            None, ["--silk", "7"], slots[:-3]
+            + [lambda m: setattr(m, "is_ready", True)] + list(steps),
+            objects=objs)
+        os.unlink(path)
+        picks_case.log = log
+        return [(e[1]["0"], e[1]["1"]) for e in log if e[0] == "map"]
+    def state(name, poll=True):
+        def step(m):
+            m.printer.objects["print_stats"].state = name
+            if poll:
+                m._watch_print(0.)
+        return step
+    def pick(t, s, **marks):
+        return ("IFS_MAP_TOOL", dict({"TOOL": t, "SLOT": s}, **marks))
+    begin, done = state("printing"), state("complete")
+    zmod = ("IFS_MAP_MODE", {"MODE": "loaded", "ZMOD": 1})
+    fixed = ("IFS_MAP_MODE", {"MODE": "fixed"})
+    for what, steps, want in (
+            ("the next print matches the colours again",
+             (pick(0, 1), begin, map_now, done, map_now, begin, map_now),
+             [(1, 3), (1, 2), (3, 3)]),
+            ("after a cancel too",
+             (pick(0, 1), begin, map_now, state("cancelled"),
+              ("IFS_MAP_TOOL", {"RESET": 1}), begin, map_now),
+             [(1, 3), (3, 3)]),
+            ("RESET=1 before the print drops it",
+             (pick(0, 1), ("IFS_MAP_TOOL", {"RESET": 1}), begin, map_now),
+             [(3, 3)]),
+            ("the last of two picks counts",
+             (pick(0, 1), pick(0, 2), begin, map_now), [(2, 3)]),
+            ("a pause and resume keep it",
+             (pick(0, 1), begin, state("paused"), begin, map_now),
+             [(1, 3)]),
+            ("mapped in a pause: for this print, not the next",
+             (begin, state("paused"), pick(0, 1), begin, map_now, done,
+              begin, map_now), [(1, 3), (3, 3)]),
+            ("the file's line wins over the pick",
+             (pick(0, 1), begin, pick(0, 2), map_now), [(2, 3)]),
+            ("the file's line wins, START_PRINT after it",
+             (pick(0, 1), begin, pick(0, 2), zmod, map_now), [(2, 3)]),
+            ("fixed mode, START_PRINT's loaded mode",
+             (fixed, pick(0, 2), begin, zmod, map_now, done, map_now,
+              begin, map_now, zmod, map_now),
+             [(2, 3), (1, 2), (1, 2), (3, 3)]),
+            ("fixed mode: as before",
+             (fixed, pick(0, 2), begin, map_now, done, begin, map_now),
+             [(2, 2), (1, 2)]),
+            ("MODE=fixed after it drops it",
+             (pick(0, 2), fixed, begin, zmod, map_now), [(3, 3)]),
+            ("MODE=loaded after it keeps it",
+             (pick(0, 2), ("IFS_MAP_MODE", {"MODE": "loaded"}), map_now,
+              begin, map_now), [(2, 3), (2, 3)]),
+            ("RESTORE=1 after a print is no pick",
+             (pick(0, 1), begin, done, pick(0, 2, RESTORE=1), map_now,
+              begin, map_now), [(2, 2), (3, 3)]),
+            ("RESTORE=1 to the tool's own slot is no pick",
+             (pick(0, 2), begin, done, pick(0, 1, RESTORE=1), begin,
+              map_now), [(3, 3)]),
+            ("RESTORE=1 before the print drops it (the start failed)",
+             (pick(0, 2), pick(0, 1, RESTORE=1), map_now, begin, map_now),
+             [(1, 2), (3, 3)]),
+            ("RESTORE=1 in a print changes nothing",
+             (pick(0, 2), begin, pick(0, 1, RESTORE=1), map_now),
+             [(2, 3)]),
+            ("RESTORE=1 in a pause changes nothing",
+             (pick(0, 2), begin, state("paused"), pick(0, 1, RESTORE=1),
+              map_now), [(2, 3)]),
+            ("AUTO=1 is no pick",
+             (pick(0, 1, AUTO=1), begin, map_now), [(3, 3)]),
+            ("AUTO=1 leaves a pick alone",
+             (pick(0, 2), pick(0, 1, AUTO=1), map_now, begin, map_now),
+             [(2, 2), (2, 3)]),
+            ("picked right after a print, before the poll saw its end",
+             (begin, state("complete", poll=False), pick(0, 2),
+              lambda m: m._watch_print(0.), map_now, begin, map_now),
+             [(2, 2), (2, 3)]),
+            # (ad5x_resume's _restore_map: the start first, then the saved map)
+            ("RESUME_INTERRUPTED: the print's own map, the pick is used up",
+             (pick(0, 2), state("printing", poll=False),
+              lambda m: m._catch_print_start(0.),
+              lambda m: setattr(m, "tool_map", [1, 2, 3, 4]),
+              lambda m: m._watch_print(0.), map_now, done, begin, map_now),
+             [(1, 2), (3, 3)]),
+            ("auto-refill moves the tool, the next print is matched",
+             (pick(0, 2), begin, lambda m: m._refill_map_tools(2, 1),
+              zmod, map_now, done, begin, map_now),
+             [(1, 3), (3, 3)])):
+        got = picks_case(*steps)
+        ok &= check("picked slot: %s" % (what,), got == want)
+        if got != want:
+            print("  got %s, want %s" % (got, want))
+    picks_case(pick(0, 1), begin, zmod)
+    said = [str(e) for e in picks_case.log
+            if "picked before the print: T0 -> slot 1" in str(e)]
+    ok &= check("picked slot: said once at the print's start",
+                len(said) == 1)
 
     # 13c3. The file is read once per print, at most 128 KB from each end
     # (PR #24): the footer wins over the header, a line cut at either block

@@ -840,6 +840,11 @@ class IFS:
         # the spool's details (SPOOL_FIELDS)
         self.materials = [empty_material() for c in range(MAX_CHANNELS)]
         self.tool_map = list(self.channels)     # slicer tool n -> channel
+        # IFS_MAP_TOOL before a print: tool -> slot, for the next print
+        # (loaded mode matches the other tools), then the running print's
+        self.picks = {}
+        self.print_picks = {}
+        self.picks_said = False
         self.map_mode = "fixed"                 # see MAP_MODES
         # Set by a zMod-compat START_PRINT (IFS_MAP_MODE ZMOD=1): the map mode
         # from before its print, put back when the print ends (_zmod_restore)
@@ -1068,6 +1073,10 @@ class IFS:
         self.tool_map = [
             self.tool_map[t] if t < len(self.tool_map)
             and self.tool_map[t] <= count else t + 1 for t in self.tools]
+        for picks in (self.picks, self.print_picks):
+            for t in [t for t, c in picks.items()
+                      if t not in self.tools or c > count]:
+                del picks[t]
         if self.channel > count:
             # Loaded from a unit that is not on the link now: keep the
             # record (ifs_loaded) for when it comes back
@@ -1750,7 +1759,7 @@ class IFS:
         prev, self.zmod_prev = self.zmod_prev, None
         self.map_mode = prev
         if prev == "fixed":
-            self.tool_map = list(self.channels)
+            self.tool_map = self._idle_map()
         if self.printer.is_shutdown():
             return
         # Only from the print watch timer and the startup callback
@@ -1758,6 +1767,10 @@ class IFS:
     def _save_zmod_restore(self, prev):
         self._save_variable('ifs_zmod_prev', None)
         self._save_variable('ifs_map_mode', prev)
+    def _idle_map(self):
+        """The map between prints: each tool its own slot, and the slots
+        picked for the next print."""
+        return [self.picks.get(t, t + 1) for t in self.tools]
     def _note_print_state(self, state):
         # A zMod-compat print's map mode ends with the print, in any state:
         # its end (a print end state after a non-end one), or a new print
@@ -1781,6 +1794,9 @@ class IFS:
             self.refill_noticed = set()
             self.refill_notice = ""
             self.file_filaments_cache = self.file_filaments_warned = None
+            # The slots picked for this print, and for no other
+            self.print_picks, self.picks = self.picks, {}
+            self.picks_said = False
             if self.map_mode == "loaded":
                 self._map_loaded()
             self.shared_said = set()
@@ -1800,8 +1816,9 @@ class IFS:
             self._refill_disarm("the print ended")
             # Ended, cancelled or stopped by an error: nothing to resume
             self._resume_clear("the print ended")
-        if ended and self.tool_map != list(self.channels):
-            self.tool_map = list(self.channels)
+            self.print_picks = {}
+        if ended and self.tool_map != self._idle_map():
+            self.tool_map = self._idle_map()
             self.gcode.respond_info("IFS: print ended, tool map reset")
     def _ready_prefeed(self, eventtime):
         with self.mutex:
@@ -4026,6 +4043,8 @@ class IFS:
         moved = [t for t in self.tools if self.tool_map[t] == old]
         for t in moved:
             self.tool_map[t] = new
+            if t in self.print_picks:
+                self.print_picks[t] = new
         return moved
     def _refill_swap(self, old, new):
         """Swap old -> new in a paused print, point the tools at new and
@@ -4240,8 +4259,9 @@ class IFS:
             "on" if self.led_enabled else "off",
             "asleep" if self.led_sleep else "awake", note))
     # Tool map (per print, as FX)
-    cmd_IFS_MAP_TOOL_help = ("Aim a slicer tool at a slot for this print: "
-                             "TOOL= SLOT=, or RESET=1")
+    cmd_IFS_MAP_TOOL_help = ("Aim a slicer tool at a slot for this print, or "
+                             "before one for the next: TOOL= SLOT=, or "
+                             "RESET=1")
     def cmd_IFS_MAP_TOOL(self, gcmd):
         # The file's first line: this print's own map first, not over this
         # one at the next status read (kiln-host PR #2)
@@ -4249,6 +4269,7 @@ class IFS:
         if self.print_state in ("printing", "paused"):
             self._look_shared()
         if gcmd.get_int('RESET', 0):
+            self.picks, self.print_picks = {}, {}
             self.tool_map = list(self.channels)
             gcmd.respond_info("IFS: tool map reset (T0-T%d -> slots 1-%d)" % (
                 self.tools[-1], self.channels[-1]))
@@ -4256,20 +4277,41 @@ class IFS:
         tool = gcmd.get_int('TOOL', minval=self.tools[0],
                             maxval=self.tools[-1])
         slot = self._get_channel(gcmd, 'SLOT')
-        if slot == tool + 1:
-            # A tool's own slot is the reset map, as a print's end leaves
-            # it: no filament check. HelixScreen maps each tool back to
-            # its own slot when a print ends, empty slots included
-            # (issue #104).
-            self.tool_map[tool] = slot
-            gcmd.respond_info("IFS: T%d -> slot %d" % (tool, slot))
+        # The screen's marks: AUTO=1 its own colour match, RESTORE=1 the map
+        # from before a print (or a start that failed) put back. Neither is
+        # the user's pick.
+        auto = gcmd.get_int('AUTO', 0, minval=0, maxval=1)
+        restore = gcmd.get_int('RESTORE', 0, minval=0, maxval=1)
+        in_print = self._print_holds_printer()
+        if restore and in_print:
+            # Late: the map is the running print's now
+            gcmd.respond_info("IFS: T%d stays on slot %d, a print runs" % (
+                tool, self.tool_map[tool]))
             return
-        if 'silk_state' not in self.last_status:
-            raise gcmd.error("IFS_MAP_TOOL: no IFS reading yet, can't check "
-                             "slot %d for filament" % (slot,))
-        if slot not in self._mask(self.last_status['silk_state']):
-            raise gcmd.error("IFS_MAP_TOOL: slot %d has no filament" % (slot,))
+        if auto and not in_print and tool in self.picks:
+            gcmd.respond_info("IFS: T%d stays on slot %d, picked for the "
+                              "next print" % (tool, self.picks[tool]))
+            return
+        # A tool's own slot is the reset map, as a print's end leaves it: no
+        # filament check. HelixScreen maps each tool back to its own slot
+        # when a print ends, empty slots included (issue #104).
+        if slot != tool + 1:
+            if 'silk_state' not in self.last_status:
+                raise gcmd.error("IFS_MAP_TOOL: no IFS reading yet, can't "
+                                 "check slot %d for filament" % (slot,))
+            if slot not in self._mask(self.last_status['silk_state']):
+                raise gcmd.error("IFS_MAP_TOOL: slot %d has no filament"
+                                 % (slot,))
         self.tool_map[tool] = slot
+        if in_print:
+            # The file's line wins over the pick, also if START_PRINT
+            # matches the colours after it
+            if tool in self.print_picks:
+                self.print_picks[tool] = slot
+        elif restore:
+            self.picks.pop(tool, None)
+        elif not auto:
+            self.picks[tool] = slot
         gcmd.respond_info("IFS: T%d -> slot %d" % (tool, slot))
     @staticmethod
     def _parse_file_filaments(path, size):
@@ -4546,8 +4588,9 @@ class IFS:
     def _map_loaded(self):
         """Loaded-slot mode: each tool uses the loaded slot that matches its
         filament in the file: the same material (if no loaded slot has it,
-        any), then the nearest colour. Different filaments the file prints
-        with get slots of their own if every one of them stays close to its
+        any), then the nearest colour. A tool whose slot was picked before
+        the print (IFS_MAP_TOOL) keeps the pick. Different filaments the
+        file prints with get slots of their own if every one of them stays close to its
         nearest colour (bounded_assignment), else each its nearest, shared
         or not (_warn_shared_slots says so). Without file colours, tool t
         uses the (t mod n)th loaded slot in slot order. Returns the loaded
@@ -4556,7 +4599,11 @@ class IFS:
         outside the file (a macro, the console) still gets the nearest
         filament."""
         loaded = self._mask(self.last_status.get('silk_state', 0))
+        # Between prints the next print's picks, in one its own
+        picks = self.picks or self.print_picks
         if not loaded:
+            for t, slot in picks.items():
+                self.tool_map[t] = slot
             return loaded
         types, colours, used, _ = self._file_filaments()
         def oklab(text):
@@ -4582,7 +4629,7 @@ class IFS:
         # is a filament of its own
         groups = {}
         for t in self._used_tools(used):
-            if t in wanted:
+            if t in wanted and t not in picks:
                 filament = wanted[t][0]
                 groups.setdefault(t if None in filament else filament,
                                   []).append(t)
@@ -4591,7 +4638,14 @@ class IFS:
         for tools, column in zip(groups.values(), chosen or ()):
             for t in tools:
                 new[t] = loaded[column]
+        for t, slot in picks.items():
+            new[t] = slot
         self.tool_map = new
+        if self.print_picks and not self.picks_said:
+            self.picks_said = True
+            self.gcode.respond_info("IFS: picked before the print: %s" % (
+                ", ".join("T%d -> slot %d" % p
+                          for p in sorted(self.print_picks.items())),))
         return loaded
     cmd_IFS_MAP_MODE_help = ("Tool map mode: fixed (tool n -> slot n + 1) or "
                              "loaded (tools use the slots with filament). "
@@ -4621,6 +4675,7 @@ class IFS:
             self.map_mode = mode
             self._save_variable('ifs_map_mode', mode)
             if mode == "fixed":
+                self.picks, self.print_picks = {}, {}
                 self.tool_map = list(self.channels)
             elif not self._map_loaded():
                 gcmd.respond_info("IFS: no slot has filament; the map is "

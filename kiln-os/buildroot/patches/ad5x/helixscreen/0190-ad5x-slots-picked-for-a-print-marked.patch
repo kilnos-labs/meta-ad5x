@@ -1,0 +1,460 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: djvalic <djvalic@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:00:00 -0500
+Subject: [PATCH] ad5x: tell Kiln's IFS module which slots the user picked
+
+The module's loaded mode matches the file's colors to the slots when a
+print starts. It now keeps a slot picked before the print, for that print
+only. Picks, our own color match and the map put back after a print were
+all sent as the same IFS_MAP_TOOL, so a restored map would have counted as
+a pick for the next print.
+
+An unmarked IFS_MAP_TOOL is a pick (the print page, the lane settings, the
+Tool Map). A row our color matching chose is sent with AUTO=1. What puts an
+earlier map back is sent with RESTORE=1: after a print, when the app
+starts, and for a row a print start puts back.
+
+Two more sends, with this module only:
+- a pick of the slot the tool has already, which was skipped: the printer
+  would match the tool instead;
+- a start that fails takes its picks back, or the next print would use them,
+  whichever file it is.
+
+An older module ignores both marks. Other filament systems get what they
+got before.
+---
+ include/ams_backend.h                      |  25 ++++
+ include/ams_backend_ad5x_ifs.h             |   5 +
+ include/ui_print_start_controller.h        |   6 +
+ src/printer/ams_backend.cpp                |   6 +-
+ src/printer/ams_backend_ad5x_ifs.cpp       |  17 +++
+ src/ui/print/ui_print_start_controller.cpp |  45 +++++--
+ tests/unit/test_kiln_ifs_print_picks.cpp   | 187 +++++++++++++++++++++++++++++
+ 7 files changed, 282 insertions(+), 9 deletions(-)
+
+diff --git a/include/ams_backend.h b/include/ams_backend.h
+index ec2f741..2d3c6c4 100644
+--- a/include/ams_backend.h
++++ b/include/ams_backend.h
+@@ -2100,6 +2100,25 @@ class AmsBackend : public AmsCapabilityHost {
+      */
+     AmsError set_tool_mapping(int tool_number, int slot_index);
+ 
++    /// Whose choice a tool-to-slot write is. A printer that matches the tools
++    /// itself at a print's start keeps the slots the user picked, so it must
++    /// not take the other writes for picks.
++    enum class ToolMapWrite {
++        Pick,    ///< the user's choice (every set_tool_mapping() without a kind)
++        Auto,    ///< this side's own colour match
++        Restore, ///< the map from before a print put back
++    };
++
++    /// set_tool_mapping() saying whose choice it is. Only a backend that
++    /// overrides set_tool_mapping_as_impl() sends it any differently.
++    AmsError set_tool_mapping(int tool_number, int slot_index, ToolMapWrite write);
++
++    /// The printer matches the tools it was sent no pick for, so a pick that
++    /// equals its present map has to be sent too.
++    [[nodiscard]] virtual bool needs_every_tool_pick() const {
++        return false;
++    }
++
+     /**
+      * @brief Whether set_tool_mapping() would refuse this assignment.
+      *
+@@ -3103,6 +3122,12 @@ class AmsBackend : public AmsCapabilityHost {
+      */
+     virtual AmsError set_tool_mapping_impl(int tool_number, int slot_index) = 0;
+ 
++    /// set_tool_mapping_impl() for a verb that can say whose choice it is.
++    virtual AmsError set_tool_mapping_as_impl(int tool_number, int slot_index,
++                                              ToolMapWrite /*write*/) {
++        return set_tool_mapping_impl(tool_number, slot_index);
++    }
++
+     /// Lay this lane's resolved identity, presence and weights onto @p slot.
+     ///
+     /// The lane source model is the authority on what a lane shows, so this is
+diff --git a/include/ams_backend_ad5x_ifs.h b/include/ams_backend_ad5x_ifs.h
+index d712924..08bf705 100644
+--- a/include/ams_backend_ad5x_ifs.h
++++ b/include/ams_backend_ad5x_ifs.h
+@@ -761,6 +761,11 @@ class AmsBackendAd5xIfs : public AmsSubscriptionBackend,
+     AmsError apply_user_edit(int slot_index, const SlotInfo& info) override;
+     [[nodiscard]] AmsError can_set_tool_mapping(int tool_number, int slot_index) const override;
+     AmsError set_tool_mapping_impl(int tool_number, int slot_index) override;
++    /// The module's verb marks a write that is not the user's pick: AUTO=1 or
++    /// RESTORE=1. An older module ignores both.
++    AmsError set_tool_mapping_as_impl(int tool_number, int slot_index, ToolMapWrite write) override;
++    /// The module's loaded mode matches the tools at the print's start.
++    [[nodiscard]] bool needs_every_tool_pick() const override;
+ 
+     // Restore the module's identity tool map (T<n> -> lane n+1). The wire
+     // table is the only mapping state, so resetting is one verb — no local
+diff --git a/include/ui_print_start_controller.h b/include/ui_print_start_controller.h
+index 641a724..35f5e11 100644
+--- a/include/ui_print_start_controller.h
++++ b/include/ui_print_start_controller.h
+@@ -478,6 +478,12 @@ class PrintStartController {
+     /// Snapshot current firmware mapping, send remap commands, return true if remaps were sent
+     bool apply_filament_remaps();
+ 
++    /// Tool and the lane it had before, for each pick apply_filament_remaps()
++    /// sent. A start that fails takes them back: the printer would keep them
++    /// for its next print, whichever file that is.
++    std::vector<std::pair<int, int>> start_picks_;
++    static void take_back_picks(const std::vector<std::pair<int, int>>& picks);
++
+     /**
+      * @brief Whether to warn the user that their explicit remap can't be honored.
+      *
+diff --git a/src/printer/ams_backend.cpp b/src/printer/ams_backend.cpp
+index fe8b378..54cda26 100644
+--- a/src/printer/ams_backend.cpp
++++ b/src/printer/ams_backend.cpp
+@@ -1236,7 +1236,11 @@ std::unique_ptr<AmsBackend> AmsBackend::create(AmsType detected_type, IMoonraker
+ // Routing provenance
+ 
+ AmsError AmsBackend::set_tool_mapping(int tool_number, int slot_index) {
+-    AmsError result = set_tool_mapping_impl(tool_number, slot_index);
++    return set_tool_mapping(tool_number, slot_index, ToolMapWrite::Pick);
++}
++
++AmsError AmsBackend::set_tool_mapping(int tool_number, int slot_index, ToolMapWrite write) {
++    AmsError result = set_tool_mapping_as_impl(tool_number, slot_index, write);
+     if (!result.success()) {
+         return result;
+     }
+diff --git a/src/printer/ams_backend_ad5x_ifs.cpp b/src/printer/ams_backend_ad5x_ifs.cpp
+index e31f573..9cb641c 100644
+--- a/src/printer/ams_backend_ad5x_ifs.cpp
++++ b/src/printer/ams_backend_ad5x_ifs.cpp
+@@ -3769,7 +3769,17 @@ AmsError AmsBackendAd5xIfs::can_set_tool_mapping(int tool_number, int slot_index
+     return AmsErrorHelper::success();
+ }
+ 
++bool AmsBackendAd5xIfs::needs_every_tool_pick() const {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return ifs_tool_map_live_;
++}
++
+ AmsError AmsBackendAd5xIfs::set_tool_mapping_impl(int tool_number, int slot_index) {
++    return set_tool_mapping_as_impl(tool_number, slot_index, ToolMapWrite::Pick);
++}
++
++AmsError AmsBackendAd5xIfs::set_tool_mapping_as_impl(int tool_number, int slot_index,
++                                                     ToolMapWrite write) {
+     if (auto err = can_set_tool_mapping(tool_number, slot_index); !err.success()) {
+         return err;
+     }
+@@ -3795,6 +3805,13 @@ AmsError AmsBackendAd5xIfs::set_tool_mapping_impl(int tool_number, int slot_inde
+     if (wire_backed) {
+         std::string verb = "IFS_MAP_TOOL TOOL=" + std::to_string(tool_number) + " SLOT=";
+         verb += std::to_string(slot_index + 1); // DISPLAY_NUMBERING_OK: gcode wire, not a label
++        // Unmarked is the user's pick, which the module keeps for the next
++        // print instead of its colour match.
++        if (write == ToolMapWrite::Auto) {
++            verb += " AUTO=1";
++        } else if (write == ToolMapWrite::Restore) {
++            verb += " RESTORE=1";
++        }
+         return execute_gcode(verb);
+     }
+ 
+diff --git a/src/ui/print/ui_print_start_controller.cpp b/src/ui/print/ui_print_start_controller.cpp
+index 2fd8961..c3d57f0 100644
+--- a/src/ui/print/ui_print_start_controller.cpp
++++ b/src/ui/print/ui_print_start_controller.cpp
+@@ -275,8 +275,8 @@ void PrintStartController::execute_print_start() {
+ 
+     auto start_now = [this, ps, prep_manager, filename_to_print, path = path_, thumbnail_path,
+                       on_started, on_cancelled, update_button, show_detail, exclude_picks,
+-                      scan_key = file_scan_key(), start_params, primary_material,
+-                      timelapse_choice]() {
++                      scan_key = file_scan_key(), start_params, primary_material, timelapse_choice,
++                      picks = start_picks_]() {
+         // Navigate to print status panel IMMEDIATELY (optimistic navigation)
+         // The busy overlay will show on top during download/upload operations.
+         // On failure, we'll navigate back to the detail overlay.
+@@ -351,12 +351,12 @@ void PrintStartController::execute_print_start() {
+                 exclude_picks),
+             // Completion callback
+             // NOTE: Called from background HTTP thread - must defer LVGL calls to main thread
+-            [update_button, show_detail, on_cancelled, ps, api = api_,
+-             hyperlapse](bool success, const std::string& error) {
++            [update_button, show_detail, on_cancelled, ps, api = api_, hyperlapse,
++             picks](bool success, const std::string& error) {
+                 helix::ui::queue_update(
+                     "PrintStartController::execute_print_start",
+-                    [success, error, update_button, show_detail, on_cancelled, ps, api,
+-                     hyperlapse]() {
++                    [success, error, update_button, show_detail, on_cancelled, ps, api, hyperlapse,
++                     picks]() {
+                         // Not end_without_print(): that runs before any navigation, and
+                         // refreshes the button and reports the cancel together. Here every
+                         // failure reports the cancel, an abandoned start (no error) included,
+@@ -366,6 +366,7 @@ void PrintStartController::execute_print_start() {
+                             on_cancelled();
+                         }
+                         if (!success) {
++                            take_back_picks(picks);
+                             helix::ui::gcode_viewer_discard_handoff();
+                             helix::material_zoffset::MaterialZOffsetState::instance()
+                                 .note_screen_start_failed(api);
+@@ -1350,7 +1351,19 @@ helix::PrintStartParams PrintStartController::print_start_params() const {
+     return params;
+ }
+ 
++void PrintStartController::take_back_picks(const std::vector<std::pair<int, int>>& picks) {
++    auto* backend = picks.empty() ? nullptr : AmsState::instance().get_backend();
++    if (!backend) {
++        return;
++    }
++    for (const auto& [tool, slot] : picks) {
++        spdlog::info("[PrintStartController] Start failed: T{} back to slot {}", tool, slot);
++        backend->set_tool_mapping(tool, slot, AmsBackend::ToolMapWrite::Restore);
++    }
++}
++
+ bool PrintStartController::apply_filament_remaps() {
++    start_picks_.clear();
+     const auto ctx = gather_print_start_context();
+     const auto& mappings = ctx.mappings;
+     if (mappings.empty()) {
+@@ -1472,7 +1485,17 @@ bool PrintStartController::apply_filament_remaps() {
+             current_slot = current[static_cast<size_t>(m.tool_index)];
+         }
+ 
++        // A pick of the lane the tool has now goes out too where the printer
++        // would match the tool otherwise. It changes nothing to restore.
++        const bool matched_by_printer = m.user_picked && backend->needs_every_tool_pick();
++        if (matched_by_printer) {
++            start_picks_.emplace_back(m.tool_index, current_slot >= 0 ? current_slot : lane);
++        }
++
+         if (lane == current_slot) {
++            if (matched_by_printer) {
++                backend->set_tool_mapping(m.tool_index, lane);
++            }
+             spdlog::debug("[PrintStartController] T{} already mapped to slot {} — skipping",
+                           m.tool_index, lane);
+             continue;
+@@ -1481,7 +1504,12 @@ bool PrintStartController::apply_filament_remaps() {
+         spdlog::info("[PrintStartController] Remapping T{}: slot {} -> slot {}", m.tool_index,
+                      current_slot, lane);
+ 
+-        auto err = backend->set_tool_mapping(m.tool_index, lane);
++        // Not picked: our colour match, or a lane an earlier print still owes
++        const auto write = m.user_picked ? AmsBackend::ToolMapWrite::Pick
++                           : m.reason == helix::ToolMapping::MatchReason::COLOR_MATCH
++                               ? AmsBackend::ToolMapWrite::Auto
++                               : AmsBackend::ToolMapWrite::Restore;
++        auto err = backend->set_tool_mapping(m.tool_index, lane, write);
+         if (err.result != AmsResult::SUCCESS) {
+             spdlog::error("[PrintStartController] Failed to remap T{}: {}", m.tool_index,
+                           err.technical_msg);
+@@ -1761,7 +1789,8 @@ void PrintStartController::restore_filament_mapping() {
+         if (saved_slot >= 0 && saved_slot != current_slot) {
+             spdlog::info("[PrintStartController] Restoring T{}: slot {} -> slot {}", i,
+                          current_slot, saved_slot);
+-            auto err = backend->set_tool_mapping(static_cast<int>(i), saved_slot);
++            auto err = backend->set_tool_mapping(static_cast<int>(i), saved_slot,
++                                                 AmsBackend::ToolMapWrite::Restore);
+             if (err.result != AmsResult::SUCCESS) {
+                 ++restores_refused;
+                 spdlog::error("[PrintStartController] Failed to restore T{}: {}", i,
+diff --git a/tests/unit/test_kiln_ifs_print_picks.cpp b/tests/unit/test_kiln_ifs_print_picks.cpp
+new file mode 100644
+index 0000000..a384914
+--- /dev/null
++++ b/tests/unit/test_kiln_ifs_print_picks.cpp
+@@ -0,0 +1,187 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++/**
++ * @file test_kiln_ifs_print_picks.cpp
++ * @brief The slots picked for a print reach Kiln's [ifs] module as picks, and
++ *        nothing else this side sends does.
++ *
++ * The module's loaded mode matches the file's colors to the slots at the
++ * print's start and keeps a tool somebody picked a slot for. An unmarked
++ * IFS_MAP_TOOL is a pick; the map put back after a print (RESTORE=1) and our
++ * own color match (AUTO=1) are not.
++ *
++ * Run with: ./build/bin/helix-tests "[kiln_ifs_picks]"
++ */
++
++#include "ui_print_preparation_manager.h"
++#include "ui_print_select_detail_view.h"
++#include "ui_print_start_controller.h"
++
++#include "../test_helpers/ad5x_ifs_test_fixtures.h"
++#include "../test_helpers/config_dir_guard.h"
++#include "../test_helpers/moonraker_client_mock_test_access.h"
++#include "../test_helpers/print_select_detail_view_test_access.h"
++#include "../test_helpers/print_select_panel_fixture.h"
++#include "../test_helpers/print_start_controller_test_access.h"
++#include "../test_helpers/print_start_grace.h"
++
++#include "../catch_amalgamated.hpp"
++
++using helix::ToolMapping;
++using namespace helix::test;
++using Lines = std::vector<std::string>;
++using Access = PrintStartControllerTestAccess;
++
++namespace {
++
++ToolMapping lane_row(int tool, int slot, ToolMapping::MatchReason reason, bool picked) {
++    ToolMapping m;
++    m.tool_index = tool;
++    m.mapped_slot = slot;
++    m.mapped_backend = 0;
++    m.is_auto = false;
++    m.reason = reason;
++    m.user_picked = picked;
++    return m;
++}
++ToolMapping picked(int tool, int slot) {
++    return lane_row(tool, slot, ToolMapping::MatchReason::FIRMWARE_MAPPING, true);
++}
++
++class PicksFixture : private helix::PrintSelectGlobalStateReset, public LVGLUITestFixture {
++  public:
++    PicksFixture() : client(MoonrakerClientMock::PrinterType::VORON_24, 100.0) {
++        helix::AmsState::instance().init_subjects(true);
++        ifs->fire_status(make_ifs_frame(identity_tool_map()));
++        helix::ui::UpdateQueue::instance().drain();
++        client.connect("ws://mock/websocket", []() {}, []() {});
++        api = std::make_unique<MoonrakerAPI>(client, get_printer_state());
++        view.set_dependencies(api.get(), &get_printer_state());
++        controller =
++            std::make_unique<helix::ui::PrintStartController>(get_printer_state(), api.get());
++        controller->set_detail_view(&view);
++        PrintSelectDetailViewTestAccess::set_current_filename(view, "cube.gcode");
++        controller->set_file("cube.gcode", "", {"#FF0000"});
++        get_printer_state().set_klippy_state_sync(helix::KlippyState::READY);
++        wait_out_print_start_grace();
++        ifs->captured_gcodes.clear();
++    }
++    ~PicksFixture() override {
++        auto& ps = get_printer_state();
++        if (ps.print_state().has_preparing_job()) {
++            ps.print_state().retire_preparing(helix::PreparingExit::Superseded);
++        }
++        helix::ui::UpdateQueue::instance().drain_until_empty(6);
++        helix::AmsState::instance().clear_pending_tool_map_restore();
++        controller->set_detail_view(nullptr);
++        controller.reset();
++        api.reset();
++        client.disconnect();
++    }
++
++    void answer_print_start(bool ok) {
++        helix::MoonrakerClientMockTestAccess::set_method_handler(
++            client, "printer.print.start",
++            [ok](MoonrakerClientMock*, const json&,
++                 helix::SharedCallback<void(const json&)> success_cb,
++                 helix::SharedCallback<void(const MoonrakerError&)> error_cb) -> bool {
++                if (ok) {
++                    success_cb(json{{"result", "ok"}});
++                } else {
++                    error_cb(MoonrakerError::unknown("refused", "printer.print.start"));
++                }
++                return true;
++            });
++    }
++    Lines map_lines() const {
++        Lines lines;
++        for (const auto& g : ifs->captured_gcodes) {
++            if (g.rfind("IFS_MAP_TOOL", 0) == 0) {
++                lines.push_back(g);
++            }
++        }
++        return lines;
++    }
++
++    ConfigDirGuard config_dir{"kiln_ifs_print_picks"};
++    RegisteredWired<GcodeCapturingBackend> ifs;
++    MoonrakerClientMock client;
++    std::unique_ptr<MoonrakerAPI> api;
++    helix::ui::PrintSelectDetailView view;
++    std::unique_ptr<helix::ui::PrintStartController> controller;
++};
++
++} // namespace
++
++TEST_CASE("AD5X IFS_MAP_TOOL says when it is not the user's pick", "[ams][kiln_ifs_picks]") {
++    StartedBackend<GcodeCapturingBackend> backend;
++    CHECK_FALSE(backend.needs_every_tool_pick()); // no module seen yet
++    backend.fire_status(make_ifs_frame(identity_tool_map()));
++    backend.captured_gcodes.clear();
++    CHECK(backend.needs_every_tool_pick());
++    using Write = AmsBackend::ToolMapWrite;
++    REQUIRE(backend.set_tool_mapping(0, 3).success());
++    REQUIRE(backend.set_tool_mapping(0, 3, Write::Pick).success());
++    REQUIRE(backend.set_tool_mapping(0, 3, Write::Auto).success());
++    REQUIRE(backend.set_tool_mapping(0, 3, Write::Restore).success());
++    CHECK(backend.captured_gcodes ==
++          Lines{"IFS_MAP_TOOL TOOL=0 SLOT=4", "IFS_MAP_TOOL TOOL=0 SLOT=4",
++                "IFS_MAP_TOOL TOOL=0 SLOT=4 AUTO=1", "IFS_MAP_TOOL TOOL=0 SLOT=4 RESTORE=1"});
++}
++
++TEST_CASE_METHOD(PicksFixture, "a print start sends the picks, and marks the color matches",
++                 "[kiln_ifs_picks]") {
++    SECTION("a pick goes out plain, a color match marked") {
++        view.set_filament_mappings(
++            {picked(0, 3), lane_row(1, 2, ToolMapping::MatchReason::COLOR_MATCH, false)});
++        CHECK(Access::apply_remaps(*controller));
++        CHECK(map_lines() ==
++              Lines{"IFS_MAP_TOOL TOOL=0 SLOT=4", "IFS_MAP_TOOL TOOL=1 SLOT=3 AUTO=1"});
++    }
++    SECTION("a pick of the slot the tool has now goes out too, and owes no restore") {
++        view.set_filament_mappings(
++            {picked(0, 0), lane_row(1, 1, ToolMapping::MatchReason::FIRMWARE_MAPPING, false)});
++        CHECK_FALSE(Access::apply_remaps(*controller));
++        CHECK(map_lines() == Lines{"IFS_MAP_TOOL TOOL=0 SLOT=1"});
++        CHECK(helix::AmsState::instance().pending_tool_map_restore().empty());
++    }
++    SECTION("nothing picked sends nothing") {
++        view.set_filament_mappings(
++            {lane_row(0, 0, ToolMapping::MatchReason::FIRMWARE_MAPPING, false)});
++        CHECK_FALSE(Access::apply_remaps(*controller));
++        CHECK(map_lines().empty());
++    }
++}
++
++TEST_CASE_METHOD(PicksFixture, "the map put back after a print is marked", "[kiln_ifs_picks]") {
++    Access::seed_saved_mapping(*controller, {1, 1, 2, 3});
++    Access::restore(*controller);
++    CHECK(map_lines() == Lines{"IFS_MAP_TOOL TOOL=0 SLOT=2 RESTORE=1"});
++}
++
++TEST_CASE_METHOD(PicksFixture, "a row put back by the next print's start is marked",
++                 "[kiln_ifs_picks]") {
++    Access::seed_saved_mapping(*controller, {1, 1, 2, 3});
++    view.set_filament_mappings({lane_row(0, 1, ToolMapping::MatchReason::FIRMWARE_MAPPING, false)});
++    CHECK(Access::apply_remaps(*controller));
++    CHECK(map_lines() == Lines{"IFS_MAP_TOOL TOOL=0 SLOT=2 RESTORE=1"});
++}
++
++TEST_CASE_METHOD(PicksFixture, "a start that fails takes its picks back", "[kiln_ifs_picks]") {
++    view.set_filament_mappings({picked(0, 3), picked(1, 1)});
++    const Lines sent{"IFS_MAP_TOOL TOOL=0 SLOT=4", "IFS_MAP_TOOL TOOL=1 SLOT=2"};
++    SECTION("refused") {
++        answer_print_start(false);
++        Access::execute(*controller);
++        helix::ui::UpdateQueue::instance().drain_until_empty(6);
++        Lines all = sent;
++        all.push_back("IFS_MAP_TOOL TOOL=0 SLOT=1 RESTORE=1");
++        all.push_back("IFS_MAP_TOOL TOOL=1 SLOT=2 RESTORE=1");
++        CHECK(map_lines() == all);
++    }
++    SECTION("started: they stay") {
++        answer_print_start(true);
++        Access::execute(*controller);
++        helix::ui::UpdateQueue::instance().drain_until_empty(6);
++        CHECK(map_lines() == sent);
++    }
++}
+-- 
+2.40.0

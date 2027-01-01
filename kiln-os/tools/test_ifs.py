@@ -2446,10 +2446,13 @@ def main():
                     for e in log))
 
     # 16c. A swap with tuned values: unload and pull-back lengths, fast
-    # feed to 20 mm short of the measured distance, at the tuned speed.
+    # feed to 20 mm short of the measured distance, at the tuned speed
+    # (set_speeds: a new spool, and the speeds the user sets).
     tuned = {"ifs_speed": 2400., "ifs_load_dist_2": 100.,
              "ifs_unload_dist": 40., "ifs_tube_unload": 50.}
     log, st, wire = run_case(None, [], [
+        # Slot 2 was pre-fed (the fake's spools are all new)
+        ("IFS_SEND", {"CMD": "F23 C2"}),
         ("IFS_SET_CHANNEL", {"CHANNEL": 1}), ("IFS_SWAP", {"CHANNEL": 2})],
         {"head_sensor": "temperature_sensor filamentValue", "purge_rounds": 1},
         head_after=[.9, .5, .5, .5, .9],
@@ -4968,6 +4971,7 @@ def main():
     ok &= way_blocked_serial()
     ok &= way_blocked_mcu()
     ok &= pull_jam()
+    ok &= set_speeds()
 
     print("%d passed, %d failed" % (RESULTS["PASS"], RESULTS["FAIL"]))
     # Off when a plugin drives the IFS (plugin.json owns_ifs, its
@@ -5467,6 +5471,7 @@ def loaded_gone(serial):
         for _ in range(3):
             r.filament(True)
             r.poll()
+            # Once that the old one is gone, and each new one's speed
             seen["fed"].append(r.said("IFS: "))
             r.filament(False)
             r.poll()
@@ -5514,7 +5519,7 @@ def loaded_gone(serial):
                 and seen.get("once"))
     ok &= check("gone, %s: the next three spools pre-fed" % mode,
                 (len(feeds) == 3 if serial else len(feeds) >= 3)
-                and seen.get("fed") == [1, 1, 1])
+                and seen.get("fed") == [2, 3, 4])
     ok &= check("gone, %s: filament seen in between: a new count" % mode,
                 seen.get("blip") == (1, 0) and seen.get("inlet") == 1
                 and seen.get("inlet off") == (1, 0))
@@ -6584,6 +6589,214 @@ def pull_jam():
                 == [None] * 3)
     return ok
 
+def set_speeds():
+    """IFS_SPEED and the tuned speed: which one a move runs at, and the one
+    console line a load, unload, new spool or eject says it with"""
+    ok = True
+    head = {"head_sensor": "temperature_sensor filamentValue",
+            "purge_rounds": 1}
+    tuned = {"ifs_speed": 2400., "ifs_load_dist_2": 100.}
+    swap = [("IFS_SET_CHANNEL", {"CHANNEL": 1}), ("IFS_SWAP", {"CHANNEL": 2})]
+    old_spool = ("IFS_SEND", {"CMD": "F23 C2"})     # the fake's are all new
+    def serial(steps, saved=None, opts=head, args=(), **kw):
+        """(moves on the wire, console lines on speeds, log)"""
+        log, st, wire = run_case(
+            None, list(args), steps, opts,
+            objects={"save_variables": SaveVariables(saved)}, **kw)
+        return ([w[3:] for w in wire if w.startswith(("-> F10 ", "-> F11 "))],
+                [e[1] for e in log if e[0] == "info" and "mm/min" in e[1]],
+                log)
+    def saves(log):
+        return [save_variable(e[1]) for e in log
+                if e[0] == "gcode" and e[1].startswith("SAVE_VARIABLE")
+                and "speed" in e[1]]
+    after = {"head_after": [.9, .5, .5, .5, .9]}
+
+    # The command
+    _, said, log = serial([
+        ("IFS_SPEED", {}), ("IFS_SPEED", {"TUBE": 1800, "UNLOAD": 800}),
+        ("IFS_SPEED", {"TUBE": 0}), ("IFS_SPEED", {"RESET": 1})])
+    ok &= check("IFS_SPEED alone: the standard speeds, nothing saved",
+                said[0] == "IFS speeds: TUBE 1200 mm/min through the tube "
+                "(standard), NOZZLE 300 into the nozzle (standard), UNLOAD "
+                "600 out of the toolhead (standard)")
+    ok &= check("IFS_SPEED TUBE= UNLOAD=: said and saved; 0, RESET forget",
+                "TUBE 1800 mm/min through the tube (set by you)" in said[1]
+                and "UNLOAD 800 out of the toolhead (set by you)" in said[1]
+                and "TUBE 1200" in said[2] and "UNLOAD 800" in said[2]
+                and said[3] == said[0]
+                and saves(log) == [("ifs_set_speed_tube", 1800.),
+                                   ("ifs_set_speed_unload", 800.),
+                                   ("ifs_set_speed_tube", None),
+                                   ("ifs_set_speed_unload", None)])
+    _, said, log = serial([
+        ("IFS_SPEED", {"UNLOAD": 800, "TUBE": 3001}),
+        ("IFS_SPEED", {"NOZZLE": 149}), ("IFS_SPEED", {"TUBE": "nan"}),
+        ("IFS_SPEED", {"LOAD": 1800})])
+    errors = [e[2] for e in log if e[0] == "error"]
+    ok &= check("IFS_SPEED outside the limits, another name: refused",
+                len(errors) == 4 and not saves(log) and not said
+                and errors[0] == "IFS_SPEED: TUBE must be 600 to 3000 mm/min, "
+                "or 0 to forget it; nothing changed"
+                and "LOAD= isn't a speed" in errors[3])
+    _, said, log = serial([("IFS_SPEED", {})], {
+        "ifs_set_speed_tube": 9000., "ifs_set_speed_nozzle": 250.,
+        "ifs_set_speed_unload": "fast"})
+    ok &= check("saved speeds: read at the start, unusable ones ignored",
+                "TUBE 1200" in said[0] and "NOZZLE 250" in said[0]
+                and "UNLOAD 600" in said[0])
+
+    # A swap
+    moves, said, log = serial(swap, **after)
+    ok &= check("standard swap: the moves as before, one line each way",
+                moves[:4] == ["F11 C1 L60 S600", "F11 C1 L70 S1200",
+                              "F10 C2 L1000 S1200", "F10 C2 L90 S300"]
+                and said == [
+                    "IFS: unloading slot 1: 600 mm/min out of the toolhead "
+                    "(standard), 1200 mm/min back through the tube (standard)",
+                    "IFS: loading slot 2: 1200 mm/min through the tube "
+                    "(standard), 300 mm/min into the nozzle (standard)"])
+    moves, said, log = serial([old_spool] + swap, tuned, **after)
+    ok &= check("tuned swap: says the slow last part too",
+                moves[2] == "F10 C2 L80 S2400" and said[1:] == [
+                    "IFS: loading slot 2: 2400 mm/min through the tube "
+                    "(tuned), 1200 for the last 20 mm, 300 mm/min into the "
+                    "nozzle (standard)"]
+                and "2400 mm/min back through the tube (tuned)" in said[0])
+    for what, saved, steps in (
+            ("a new spool", tuned, swap),
+            ("a slot not measured", {"ifs_speed": 2400.},
+             [old_spool] + swap)):
+        moves, said, log = serial(steps, saved, **after)
+        ok &= check("tuned swap, %s: fast all the way" % (what,),
+                    moves[2] == "F10 C2 L1000 S2400"
+                    and "2400 mm/min through the tube (tuned), 300" in said[1]
+                    and ("ok", "IFS_SWAP") in log)
+    moves, said, log = serial(swap, {"ifs_speed": 1200.}, **after)
+    ok &= check("tuned to just the standard speed: said as tuned",
+                moves[2] == "F10 C2 L1000 S1200" and
+                "1200 mm/min through the tube (tuned), 300" in said[1])
+    own = {"ifs_set_speed_tube": 1800., "ifs_set_speed_nozzle": 240.,
+           "ifs_set_speed_unload": 900.}
+    moves, said, log = serial([old_spool] + swap, dict(tuned, **own), **after)
+    ok &= check("set speeds win over the tuned ones, in all three parts",
+                moves[:4] == ["F11 C1 L60 S900", "F11 C1 L70 S1800",
+                              "F10 C2 L80 S1800", "F10 C2 L90 S240"]
+                and ("gcode", "M83\nG1 E90 F240") in log
+                and [e[2]["SPEED"] for e in log
+                     if e[:2] == ("template", "unload_gcode")] == [900.]
+                and [s.count("(set by you)") for s in said] == [2, 2])
+    moves, said, log = serial(
+        [old_spool] + swap, dict(tuned, ifs_set_speed_tube=900.), **after)
+    ok &= check("a set speed below the standard: the whole load at it",
+                moves[1:3] == ["F11 C1 L70 S900", "F10 C2 L1000 S900"]
+                and "900 mm/min through the tube (set by you), 300" in said[1])
+    moves, said, log = serial(
+        [old_spool] + swap, None, dict(head, load_speed=1500., push_speed=280.),
+        **after)
+    ok &= check("speeds changed in [ifs]: used, said as set by the user",
+                moves[2] == "F10 C2 L1000 S1500"
+                and "1500 mm/min through the tube (set by you), 280 mm/min "
+                "into the nozzle (set by you)" in said[1])
+    moves, said, log = serial(
+        swap, own, args=["--fail-load", "1"],
+        head_after=[.9, .5, .5, .5, .5, .5, .9])
+    tries = [m for m in moves if m.startswith("F10 C2 L1000")]
+    ok &= check("a fast load that fails: tried again at the standard speed",
+                tries == ["F10 C2 L1000 S1800", "F10 C2 L1000 S1200"]
+                and len([s for s in said if "loading slot 2:" in s]) == 1
+                and any("trying again at 1200 mm/min (1 of 3)" in s
+                        for s in said) and ("ok", "IFS_SWAP") in log)
+    moves, said, log = serial(
+        [("IFS_FEED", {"CHANNEL": 2, "SPEED": 700, "LENGTH": 300})], tuned,
+        head_after=1)
+    ok &= check("IFS_FEED SPEED=: that speed, tuned or not",
+                moves == ["F10 C2 L300 S700"] and not said)
+    _, said, log = serial([("IFS_TUNE_RESET", {}), ("IFS_SPEED", {})],
+                          dict(tuned, **own))
+    ok &= check("IFS_TUNE_RESET keeps the set speeds and says so",
+                "TUBE 1800" in said[0] and any(
+                    "the speeds you set (IFS_SPEED)" in e[1] for e in log
+                    if e[0] == "info"))
+
+    # A new spool put in, and one taken out
+    def ready(saved, opts=head, args=(), **kw):
+        others = [("IFS_SEND", {"CMD": "F23 C%d" % (c,)}) for c in (1, 3, 4)]
+        return serial(others + [("@ready", {})], saved, opts, args, **kw)
+    line = "IFS: feeding slot 2's new filament in: %s"
+    for what, saved, opts, speed, source in (
+            ("standard", None, head, 1200, "standard"),
+            ("tuned", tuned, head, 2400, "tuned"),
+            ("set", dict(tuned, **own), head, 1800, "set by you"),
+            ("prefeed_speed changed in [ifs]", tuned,
+             dict(head, prefeed_speed=600.), 600, "set by you")):
+        moves, said, log = ready(saved, opts, head_after=2)
+        ok &= check("new spool, %s: F10 and the way back at %d" % (
+                        what, speed),
+                    moves[0] == "F10 C2 L600 S%d" % (speed,)
+                    and len(moves) > 1
+                    and all(m.startswith("F11 C2")
+                            and m.endswith(" S%d" % (speed,))
+                            for m in moves[1:])
+                    and said == [line % "%d mm/min through the tube (%s)" % (
+                        speed, source)])
+    # The lane model: the sensor at 60 mm, stalls past 1500 mm/min
+    moves, said, log = ready(
+        {"ifs_speed": 2400.}, dict(head, load_timeout=8, unload_timeout=8),
+        ["--max-speed", "1500"], physics=["--sensor-dist", "60"])
+    ok &= check("new spool that stalls at the tuned speed: on at 1200",
+                [m.split()[3] for m in moves[:3]]
+                == ["S2400", "S1200", "S1200"]
+                and 500. <= float(moves[1].split()[2][1:]) <= 590.
+                and said[1:] == ["IFS: slot 2 stalled at 2400 mm/min, feeding "
+                                 "on at 1200"]
+                and not any(e[0] == "info" and "failed" in e[1] for e in log))
+    moves, said, log = serial([("IFS_EJECT", {"SLOT": 2})], own, head_after=99)
+    ok &= check("eject at the set speed, said",
+                moves == ["F11 C2 L1000 S1800"] and said == [
+                    "IFS: ejecting slot 2: 1800 mm/min back through the tube "
+                    "(set by you)"])
+
+    # MCU mode
+    def mcu(steps, saved=None, tips=None, sensor=150.):
+        def setup(mod):
+            mod.lanes = Lanes(tips or {2: 0.}, sensor)
+            mod.lanes.install(mod)
+            inlets(mod, (1, 2))
+            mod._presence_event(0.)
+        log, mod, feeder, selector, st = run_mcu(
+            [setup] + steps, dict(head, mode="mcu", push_length=10),
+            objects={"save_variables": SaveVariables(saved)})
+        return ([e[1].split("MOVE=")[1] for e in log if e[0] == "gcode"
+                 and "ifs_feeder MOVE=" in e[1]],
+                [e[1] for e in log if e[0] == "info" and "mm/min" in e[1]],
+                mod, log)
+    fast = {"ifs_set_speed_tube": 3000.}
+    tips = []
+    def tip(mod):
+        mod.lanes.update()
+        tips.append(mod.lanes.tips[2])
+    for saved in (None, fast):
+        moves, said, mod, log = mcu(
+            [lambda mod: setattr(mod, "prefeed_backoff", 0.),
+             ("IFS_PREFEED", {"CHANNEL": 2}), tip], saved)
+    ok &= check("MCU new spool at 3000: no further past the sensor than at "
+                "1200", all(150. <= t <= 172. for t in tips)
+                and moves[0].startswith("10 SPEED=50 ")
+                and "3000 mm/min through the tube (set by you)" in said[0])
+    moves, said, mod, log = mcu(
+        [("IFS_PREFEED", {"CHANNEL": 2}),
+         lambda mod: mod.lanes.tips.update({1: 0.}),
+         ("IFS_SWAP", {"CHANNEL": 2})],
+        {"ifs_speed": 2400., "ifs_load_dist_2": 60.}, {1: 200., 2: 0.})
+    ok &= check("MCU: a spool that couldn't be pre-fed loads fast all the way",
+                any("not pre-fed" in e[1] for e in log if e[0] == "info")
+                and len(said) == 1
+                and "2400 mm/min through the tube (tuned), 300" in said[0]
+                and not any("SPEED=20 " in m for m in moves)
+                and ("ok", "IFS_SWAP") in log and not mod.not_fed)
+    return ok
+
 def print_faults(serial):
     """What the fault hunt found (2026-12-27): a spool that ends in a colour
     change, an unload by hand in a running print, a strand whose end has
@@ -6662,7 +6875,7 @@ def print_faults(serial):
         def unload(chan, length=None):
             steps.append(("_unload", chan))
         mod._unload = unload
-        def load(chan, length, speed):
+        def load(chan, length, speed, fast=None):
             steps.append(("_load", chan))
         mod._load = load
         return steps
@@ -6790,7 +7003,7 @@ def print_faults(serial):
     # A swap by hand that fails in a running print: it pauses
     def fails(mod, env):
         steps = moves(mod)
-        def load(chan, length, speed):
+        def load(chan, length, speed, fast=None):
             raise ifs.IfsError("jam")
         mod._load = load
         for name in ("hand", "file", "resumed", "pausing"):
@@ -7025,7 +7238,7 @@ def print_faults(serial):
             if t.name == "purge_gcode" and ("_load", 2) not in steps:
                 env.head.value = .5
         mod._run_template = template
-        def load(chan, length, speed):
+        def load(chan, length, speed, fast=None):
             steps.append(("_load", chan))
             env.head.value = .9
         mod._load = load
@@ -7117,7 +7330,7 @@ def print_faults(serial):
             def unload(chan):
                 steps.append(("_unload", chan))
                 env.head.value = .5
-            def load(chan, length, speed):
+            def load(chan, length, speed, fast=None):
                 steps.append(("_load", chan))
                 env.head.value = .9
             mod._unload, mod._load = unload, load
@@ -7203,7 +7416,7 @@ def print_faults(serial):
             if err:
                 raise err[0]("unload channel %d: stuck" % (chan,))
             env.head.value = .5
-        def load(chan, length, speed):
+        def load(chan, length, speed, fast=None):
             steps.append(("_load", chan))
             env.head.value = .9
         mod._unload, mod._load = unload, load

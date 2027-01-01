@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Set the filament load and unload speeds** (AD5X; asked for by goldfinv on Discord, thanks!). Type `IFS_SPEED TUBE=1800` in the console for the way through the tube, `NOZZLE=` for the push into the nozzle and `UNLOAD=` for the way out of the toolhead, in mm/min. They count from the next load on, stay after an update and win over the tuning; `IFS_SPEED` alone shows them, `RESET=1` goes back. Every load and unload now says its speeds in the console, and whether they are standard, tuned or set by you. Without a setting or tuning nothing changes. Not tried on a printer yet.
+
+- **A new spool feeds in at the tuned speed** (AD5X; reported by goldfinv on Discord, thanks!). After the IFS tuning, only slots whose distance was measured loaded at the tuned speed. Feeding in a new spool, and a slot that was empty during the tuning, stayed at the standard speed. If a new spool stalls at the tuned speed, it goes on at the standard one. Ejecting a spool uses the tuned speed too. Not tried on a printer yet.
+
 - **A longer retract at the end of a print** (AD5X; suggested by goldfinv on Discord, thanks!). `variable_length` under `[gcode_macro _KILN_END_RETRACT]` in `local.cfg`: 2 mm as before, up to 10. The next print's start pushes the rest back in at the purge box, so it doesn't start with an empty nozzle. Not tried on a printer yet.
 
 - **The console says who purges, and how much** (AD5X; suggested by goldfinv on Discord, thanks!). A print with color changes says at its start whether the printer or the slicer purges, and every purge at the box says its length and rounds, for example "IFS: purge 360 mm for slot 1 to 3, 2 rounds".

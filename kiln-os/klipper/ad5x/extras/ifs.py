@@ -151,8 +151,9 @@ MISSED_POLLS = 3
 # MCU mode: length of one feeder move, in seconds at the feed speed (the
 # overshoot past a sensor is at most two of them)
 MCU_FEED_STEP_TIME = .5
-# ... and its most mm in a fast feed that only the sensor ends: as long as at
-# stock's 1200 mm/min, so the strand overshoots no further than there
+# ... and its most mm in a feed above load_speed that only the sensor ends, as
+# long as at stock's 1200 mm/min. The sensor reports every 0.3 s, so the strand
+# still goes a little further than there: about 32 mm past it at 3000, 26 at 1200
 MCU_WATCH_STEP = 10.
 # MCU mode: a slot's strand turns a magnet wheel in the IFS, its reading (raw
 # counts, one a WHEEL_REPORT) goes through its range every 10.5 mm. An unload
@@ -2465,8 +2466,10 @@ class IFS:
         without the fast part."""
         # mm after the fast part
         rest = length - fast[1] if total and fast and fast[1] else length
+        # load_retries 0: still one try at SPEED after a fast one
+        retries = self.load_retries or (1 if fast else 0)
         if self.is_mcu_mode:
-            for attempt in range(self.load_retries + 1):
+            for attempt in range(retries + 1):
                 self._track("feeding", "loading", chan)
                 try:
                     if fast and self._fast_load(chan, length, *fast):
@@ -2481,15 +2484,16 @@ class IFS:
                             " %g mm (length limit)" % (chan, length))
                     return self.last_status
                 except IfsError as e:
-                    if attempt >= self.load_retries:
+                    if attempt >= retries:
                         raise
-                    self._note_load_retry(chan, e, attempt, fast and speed)
+                    self._note_load_retry(chan, e, attempt, retries,
+                                          fast and speed)
                     fast, rest = None, length
                     self._unload_start(chan, self.backoff_length, self.unload_speed)
                     if not attempt:
                         self._clear_way(chan)
             return self.last_status
-        for attempt in range(self.load_retries + 1):
+        for attempt in range(retries + 1):
             self._track("feeding", "loading", chan)
             try:
                 if fast and self._fast_load(chan, length, *fast):
@@ -2499,10 +2503,11 @@ class IFS:
                 self.load_fed = True
                 return self._wait_loaded(chan)
             except IfsError as e:
-                if attempt >= self.load_retries:
+                if attempt >= retries:
                     raise
                 # Stock recovery: reset, back the strand off, try again.
-                self._note_load_retry(chan, e, attempt, fast and speed)
+                self._note_load_retry(chan, e, attempt, retries,
+                                      fast and speed)
                 fast, rest = None, length
                 self._track("unloading", "unloading", chan)
                 self._request("F15")
@@ -2552,7 +2557,7 @@ class IFS:
         if slots:
             self._select(chan)
             self._track("feeding", "loading", chan)
-    def _note_load_retry(self, chan, e, attempt, slower):
+    def _note_load_retry(self, chan, e, attempt, retries, slower):
         """A load attempt failed and another follows: said on the console
         too. Each try can take up to load_timeout plus the back-off, and
         only klippy.log showed them, so a load that kept failing looked
@@ -2563,7 +2568,7 @@ class IFS:
             "IFS: loading slot %d failed (%s); backing off and trying again "
             "%s(%d of %d)" % (
                 chan, e, "at %.0f mm/min " % (slower,) if slower else "",
-                attempt + 1, self.load_retries))
+                attempt + 1, retries))
     def _pull_back_failed_load(self, chan):
         """After the last load try failed with the lane fed (_load): pull
         it back as an unload does, so its tip leaves the merge. Serial: F15
@@ -2629,16 +2634,20 @@ class IFS:
         short of the slot's measured distance to the toolhead sensor, then
         load_speed. All the way (mm None, as the tuning feeds) when the
         distance isn't measured, or not from where the strand is: a new
-        spool, still at the IFS or not pre-fed up to the sensor."""
+        spool, still at the IFS or not pre-fed up to the sensor. MCU mode
+        has no stall detection: all the way only at a set speed, not at one
+        tuned on stock firmware."""
         speed, source = self._speed('tube', 'load_speed', self.tuned['speed'])
         if speed > self.load_speed and self.head_sensor is not None:
             dist = self.tuned['load_dist'][chan - 1]
-            if not dist or chan in self._mask(
+            length = 0.
+            if dist and chan not in self._mask(
                     self.prefeed_short | self.not_fed
                     | self.last_status.get('ffs_channels_insert', 0)):
+                length = dist - max(self.tune_load_margin, .15 * dist)
+            elif source == SET_BY_USER or not self.is_mcu_mode:
                 return ((speed, None), self.load_speed,
                         "%.0f mm/min through the tube (%s)" % (speed, source))
-            length = dist - max(self.tune_load_margin, .15 * dist)
             if length > 0.:
                 return ((speed, length), self.load_speed,
                         "%.0f mm/min through the tube (%s), %.0f for the "
@@ -2656,19 +2665,19 @@ class IFS:
         else the stock load does the rest."""
         if near is not None:
             return self._feed_until_head(chan, near, speed,
-                                         "fast load channel %d" % (chan,))
+                                         "fast load channel %d" % (chan,), True)
         if not self._feed_until_head(chan, length, speed,
-                                     "load channel %d" % (chan,), all_way=True):
+                                     "load channel %d" % (chan,), True):
             raise IfsError("load channel %d: no filament at the toolhead after"
                            " %g mm (length limit)" % (chan, length))
         return True
-    def _feed_until_head(self, chan, length, speed, what, all_way=False):
+    def _feed_until_head(self, chan, length, speed, what, fast=False):
         """F10 a lane and watch the head sensor closely: F112 as soon as it
         sees filament. True if it did, False if the IFS ended the move
         first. self.last_feed = mm fed (time x speed); errors raise. MCU
         mode: True when the sensor saw it; last_feed = mm fed when it did
         (the moves still queued then run on: up to two more), else the mm
-        fed. all_way: a load at SPEED right up to the sensor."""
+        fed. fast: SPEED is above load_speed (MCU mode: shorter moves)."""
         self._track("feeding", "loading", chan)
         start = self.reactor.monotonic()
         self.last_feed = 0.
@@ -2677,7 +2686,7 @@ class IFS:
             moved, reached = self._mcu_feed(
                 length, speed, lambda: bool(self._head_has_filament()),
                 what, self._load_limit(),
-                max_step=MCU_WATCH_STEP if all_way else None)
+                max_step=MCU_WATCH_STEP if fast else None)
             self.last_feed = self.mcu_stop_at if reached else moved
             return reached
         self._command("F10 C%d L%s S%s" % (
@@ -2867,11 +2876,14 @@ class IFS:
         return self._speed('tube', 'retract_speed', self.tuned['speed'])[0]
     def _spool_speed(self, option):
         """_speed of a spool going in or out (prefeed_speed, eject_speed).
-        The tuned speed only for the standard one: the tuning never took the
-        place of these, so one the user changed in [ifs] stays."""
-        standard = getattr(self, option) == SPEED_STANDARD[option]
-        return self._speed('tube', option,
-                           self.tuned['speed'] if standard else None)
+        The tuned speed only for the standard one, and a higher one: the
+        tuning never took the place of these, so one the user changed in
+        [ifs] stays. Not in MCU mode: tuned on stock firmware, which notices
+        a stall."""
+        tuned, value = self.tuned['speed'], getattr(self, option)
+        faster = (tuned and tuned > value == SPEED_STANDARD[option]
+                  and not self.is_mcu_mode)
+        return self._speed('tube', option, tuned if faster else None)
     def _load_limit(self):
         """load_timeout, longer for a speed set below load_speed."""
         own = self.set_speed['tube']
@@ -2892,6 +2904,24 @@ class IFS:
             return
         self._command("F11 C%d L%s S%s" % (
             chan, self._fmt_move(length), self._fmt_move(speed)))
+    def _pull_tube(self, chan, length, speed, slow, timeout, what):
+        """Pull slot chan's strand LENGTH mm back through the tube at SPEED.
+        One that stalls above SLOW (the speed without tuning): F15, and once
+        more at SLOW."""
+        self._unload_start(chan, length, speed, timeout)
+        try:
+            self._wait_ready(timeout, what)
+        except IfsFault as e:
+            if speed <= slow:
+                raise
+            logging.info("ifs: %s", e)
+            self.gcode.respond_info(
+                "IFS: slot %d stalled at %.0f mm/min on its way back, pulling "
+                "again at %.0f" % (chan, speed, slow))
+            self._request("F15")
+            self._wait_ready(self.select_timeout, what, after_reset=True)
+            self._unload_start(chan, length, slow, timeout)
+            self._wait_ready(timeout, what)
     def _release(self, chan):
         # The selector moves; the phase stays (a purge round's release is
         # part of the purge)
@@ -3037,8 +3067,8 @@ class IFS:
         self._wait_ready(self.unload_timeout, what)
         if tube:
             turned = mcu and self._wheel_span() >= WHEEL_TURNS
-            self._unload_start(chan, tube, self._tube_speed())
-            self._wait_ready(self.unload_timeout, what)
+            self._pull_tube(chan, tube, self._tube_speed(), self.retract_speed,
+                            self.unload_timeout, what)
             if turned and self._wheel_span() < WHEEL_STILL:
                 self._check_pulled(chan, tube, what)
         return cleared
@@ -3106,9 +3136,9 @@ class IFS:
     def _prefeed_channel(self, chan):
         """Stock pre-feed of a new spool: F24, F10 L600 S1200, F112 when
         the IFS is done or the toolhead sensor sees filament (then F11
-        L100 back off), F23, F39. Not stock: at the set or tuned speed; the
-        rest of a feed that stalls (or takes longer than the load limit) at a
-        fast one at prefeed_speed."""
+        L100 back off), F23, F39. Not stock: at the set or tuned speed while
+        the toolhead sensor can end it, and the rest of a feed that stalls (or
+        takes longer than the load limit) at a fast one at prefeed_speed."""
         what = "pre-feed channel %d" % (chan,)
         logging.info("ifs: %s", what)
         # With another strand in the toolhead the sensor can't tell; then
@@ -3120,7 +3150,10 @@ class IFS:
         self._select(chan)
         self._track("feeding", "loading", chan)
         self.prefeed_short |= 1 << (chan - 1)
-        speed, source = self._spool_speed('prefeed_speed')
+        # (that feed may end against the other strand where the tubes meet)
+        speed, source = self._spool_speed('prefeed_speed') if use_head \
+            else self._speed(None, 'prefeed_speed')
+        fast = speed > self.prefeed_speed
         self._say_prefeed(chan, speed, source)
         try:
             reached = self._prefeed_feed(chan, self.prefeed_length, speed,
@@ -3128,23 +3161,36 @@ class IFS:
             fed = self.last_feed
         except IfsError as e:
             fed = self.last_feed
-            if (speed <= self.prefeed_speed or self.stop_requested
-                    or not e.fault or fed >= self.prefeed_length):
+            if (not fast or self.stop_requested or not e.fault
+                    or fed >= self.prefeed_length):
                 raise
             logging.info("ifs: %s: %s", what, e)
-            self.gcode.respond_info(
-                "IFS: slot %d %s at %.0f mm/min, feeding on at %.0f"
-                % (chan, "took too long" if isinstance(e, IfsTimeout)
-                   else "stalled", speed, self.prefeed_speed))
+            self._request("F15")
+            self._wait_ready(self.select_timeout, what, after_reset=True)
+            # Stalled at the extruder's gears: there, only its report was late
+            reached = bool(self._head_settled())
+            if not reached:
+                self.gcode.respond_info(
+                    "IFS: slot %d %s at %.0f mm/min, feeding on at %.0f"
+                    % (chan, "took too long" if isinstance(e, IfsTimeout)
+                       else "stalled", speed, self.prefeed_speed))
+            speed = self.prefeed_speed
+            if not reached:
+                self._track("feeding", "loading", chan)
+                reached = self._prefeed_feed(chan, self.prefeed_length - fed,
+                                             speed, use_head, what)
+                fed += self.last_feed
+        self._request("F112")
+        try:
+            self._wait_ready(self.select_timeout, what)
+        except IfsFault as e:
+            if not (fast and reached):
+                raise
+            # It ran on into the gears before the F112: there all the same
+            logging.info("ifs: %s: %s", what, e)
             speed = self.prefeed_speed
             self._request("F15")
             self._wait_ready(self.select_timeout, what, after_reset=True)
-            self._track("feeding", "loading", chan)
-            reached = self._prefeed_feed(chan, self.prefeed_length - fed,
-                                         speed, use_head, what)
-            fed += self.last_feed
-        self._request("F112")
-        self._wait_ready(self.select_timeout, what)
         if reached and self.prefeed_backoff:
             self._track("unloading", "unloading", chan)
             def back(length):
@@ -3162,22 +3208,25 @@ class IFS:
     def _prefeed_feed(self, chan, length, speed, use_head, what):
         """The pre-feed's F10, until the IFS is done or (use_head) the
         toolhead sensor sees filament: returns whether it did. self.last_feed:
-        the mm fed by then (time x speed), also when it raises."""
+        the mm fed by then (time x speed), also when it raises (a stall: by
+        the status before it)."""
         self.last_feed = 0.
         self._command("F10 C%d L%s S%s" % (
             chan, self._fmt_move(length), self._fmt_move(speed)))
         start = self.reactor.monotonic()
-        end = start + self._load_limit()
+        end = start + (self._load_limit() if use_head else self.load_timeout)
         while True:
             self._check_stop(what)
             st = self._query_status()
             now = self.reactor.monotonic()
-            self.last_feed = min(length, (now - start) * speed / 60.)
+            fed = min(length, (now - start) * speed / 60.)
             if use_head and self._head_has_filament():
+                self.last_feed = fed
                 return True
             if st['FFS_state'] == STATE_FAULT:
                 raise IfsError("%s faulted (stall %d)" % (
                     what, st.get('stall_state', 0)))
+            self.last_feed = fed
             if st['FFS_state'] == STATE_READY:
                 return False
             if now >= end:
@@ -3186,12 +3235,13 @@ class IFS:
             if use_head and speed > self.prefeed_speed:
                 # Faster than stock: the sensor read more often, as in a
                 # tuning feed, so the strand isn't pushed on for longer
-                while (now + self.sensor_poll < until
-                       and not self._head_has_filament()):
+                while now + self.sensor_poll < until:
                     self.reactor.pause(now + self.sensor_poll)
                     now = self.reactor.monotonic()
-                if self._head_has_filament():
-                    continue
+                    if self._head_has_filament():
+                        self.last_feed = min(length,
+                                             (now - start) * speed / 60.)
+                        return True
             self.reactor.pause(until)
     def _prefeed_back(self, chan, fed, back):
         """The pre-feed's back-off (back: moves the strand that far). A
@@ -5147,9 +5197,8 @@ class IFS:
         self.gcode.respond_info(
             "IFS: ejecting slot %d: %.0f mm/min back through the tube (%s)"
             % (chan, speed, source))
-        self._unload_start(chan, self.eject_length, speed,
-                           self.eject_timeout)
-        self._wait_ready(self.eject_timeout, "eject channel %d" % (chan,))
+        self._pull_tube(chan, self.eject_length, speed, self.eject_speed,
+                        self.eject_timeout, "eject channel %d" % (chan,))
         if chan == self.tube_left:
             self.tube_left = 0
         self.prefeed_short &= ~(1 << (chan - 1))
@@ -5690,7 +5739,7 @@ class IFS:
         what = "channel %d at %g mm/min" % (chan, speed)
         try:
             reached = self._feed_until_head(chan, self.load_length, speed,
-                                            what)
+                                            what, speed > self.load_speed)
         except IfsError:
             if not self.stop_requested:
                 self._tune_check_present(chan)

@@ -4972,6 +4972,8 @@ def main():
     ok &= way_blocked_mcu()
     ok &= pull_jam()
     ok &= set_speeds()
+    ok &= standard_moves()
+    ok &= feed_faults()
 
     print("%d passed, %d failed" % (RESULTS["PASS"], RESULTS["FAIL"]))
     # Off when a plugin drives the IFS (plugin.json owns_ifs, its
@@ -6793,8 +6795,10 @@ def set_speeds():
                 [e[1] for e in log if e[0] == "info" and "mm/min" in e[1]],
                 mod, log)
     # (pre-fed to 60 mm of the 150)
-    for length, want in ((90, ["20 40", "40 40", "60 40", "80 40", "10 20"]),
-                         (30, ["10 40", "20 40", "30 40"])):
+    for length, want, tries in (
+            (90, ["%d 40" % (n,) for n in range(10, 90, 10)] + ["10 20"], []),
+            # (short of the sensor: load_retries 0 still tries once at 1200)
+            (30, ["10 40", "20 40", "30 40"], ["10 20", "20 20", "30 20"])):
         start = []
         def prepare(mod):
             mod.load_retries = mod.backoff_length = 0
@@ -6806,7 +6810,7 @@ def set_speeds():
                  for e in log[start[0]:] if "ifs_feeder MOVE=" in str(e[1])]
         ok &= check("MCU IFS_FEED LENGTH=%d: no more than that, fast part and "
                     "rest together" % (length,),
-                    [m for m in moves if m[0] != "-"] == want)
+                    [m for m in moves if m[0] != "-"] == want + tries)
     fast = {"ifs_set_speed_tube": 3000.}
     tips = []
     def tip(mod):
@@ -6816,21 +6820,278 @@ def set_speeds():
         moves, said, mod, log = mcu(
             [lambda mod: setattr(mod, "prefeed_backoff", 0.),
              ("IFS_PREFEED", {"CHANNEL": 2}), tip], saved)
-    ok &= check("MCU new spool at 3000: no further past the sensor than at "
-                "1200", all(150. <= t <= 172. for t in tips)
+    ok &= check("MCU new spool at 3000: about as close behind the sensor as "
+                "at 1200", all(150. <= t <= 172. for t in tips)
                 and moves[0].startswith("10 SPEED=50 ")
                 and "3000 mm/min through the tube (set by you)" in said[0])
     moves, said, mod, log = mcu(
         [("IFS_PREFEED", {"CHANNEL": 2}),
          lambda mod: mod.lanes.tips.update({1: 0.}),
          ("IFS_SWAP", {"CHANNEL": 2})],
-        {"ifs_speed": 2400., "ifs_load_dist_2": 60.}, {1: 200., 2: 0.})
+        {"ifs_set_speed_tube": 2400., "ifs_load_dist_2": 60.},
+        {1: 200., 2: 0.})
     ok &= check("MCU: a spool that couldn't be pre-fed loads fast all the way",
                 any("not pre-fed" in e[1] for e in log if e[0] == "info")
                 and len(said) == 1
-                and "2400 mm/min through the tube (tuned), 300" in said[0]
+                and "2400 mm/min through the tube (set by you), 300" in said[0]
                 and not any("SPEED=20 " in m for m in moves)
                 and ("ok", "IFS_SWAP") in log and not mod.not_fed)
+    return ok
+
+# What v1.3.1 sent without tuning or a set speed (standard_moves): serial as on
+# the wire without the F13 polls, MCU mode the feeder's moves (mm, mm/s)
+STANDARD_MOVES = {
+    "swap":
+        "F19 | F24 C1 | F11 C1 L60 S600 | F112 | F11 C1 L70 S1200 | F24 C2 "
+        "| F10 C2 L1000 S1200 | F112 | F10 C2 L90 S300 | F112 | F39 C2 | "
+        "F23 C2",
+    "swap, retry":
+        "F19 | F24 C1 | F11 C1 L60 S600 | F112 | F11 C1 L70 S1200 | F24 C2 "
+        "| F10 C2 L1000 S1200 | F15 | F11 C2 L50 S600 | F10 C2 L1000 S1200 "
+        "| F112 | F10 C2 L90 S300 | F112 | F39 C2 | F23 C2",
+    "swap, no retries":
+        "F19 | F24 C1 | F11 C1 L60 S600 | F112 | F11 C1 L70 S1200 | F24 C2 "
+        "| F10 C2 L1000 S1200 | F15 | F11 C2 L130 S600 | F15",
+    "new spool":
+        "F19 | F23 C1 | F23 C3 | F23 C4 | F24 C2 | F10 C2 L600 S1200 | F112 "
+        "| F11 C2 L20 S1200 | F23 C2 | F39 C2",
+    "new spool, toolhead full":
+        "F19 | F23 C1 | F23 C3 | F23 C4 | F24 C2 | F10 C2 L600 S1200 | F112 "
+        "| F23 C2 | F39 C2",
+    "new spool, stall":
+        "F19 | F23 C1 | F23 C3 | F23 C4 | F24 C2 | F10 C2 L600 S1200 | F15 "
+        "| F23 C2",
+    "eject":
+        "F19 | F24 C2 | F11 C2 L1000 S1200 | F39 C2",
+    "eject, stall":
+        "F19 | F24 C2 | F11 C2 L1000 S1200 | F15",
+    "feed":
+        "F19 | F10 C2 L300 S1200 | F112 | F10 C3 L1000 S2400 | F112",
+    "MCU new spool":
+        "10 20 | 20 20 | 30 20 | 40 20 | 50 20 | 60 20 | -10 20 | -20 20",
+    "MCU load":
+        "10 20 | 20 20 | 30 20 | 40 20 | 50 20 | 60 20 | 2.5 5 | 5 5 | 7.5 "
+        "5 | 10 5",
+    "MCU eject":
+        "-10 20 | -20 20 | -30 20 | -40 20 | -50 20 | -60 20",
+    "MCU feed":
+        "10 20 | 20 20 | 30 20 | 40 20 | 50 20 | 60 20 | 25 50 | 50 50 | 75 "
+        "50",
+}
+
+def standard_moves():
+    """Without tuning or a set speed: the moves of v1.3.1, command for
+    command (STANDARD_MOVES was printed by its ifs.py)"""
+    ok = True
+    head = {"head_sensor": "temperature_sensor filamentValue",
+            "purge_rounds": 1, "prefeed_backoff": 20.}
+    load = [("IFS_SET_CHANNEL", {"CHANNEL": 1}), ("IFS_SWAP", {"CHANNEL": 2})]
+    spool = [("IFS_SEND", {"CMD": "F23 C%d" % (c,)}) for c in (1, 3, 4)] \
+        + [("@ready", {})]
+    seen = {}
+    for name, steps, opts, args, after in (
+            ("swap", load, {}, [], [.9, .5, .5, .5, .9]),
+            ("swap, retry", load, {}, ["--fail-load", "1"],
+             [.9, .5, .5, .5, .5, .5, .9]),
+            ("swap, no retries", load, {"load_retries": 0},
+             ["--fail-load", "1"], [.9] + [.5] * 30),
+            ("new spool", spool, {}, [], 2),
+            ("new spool, toolhead full", spool, {}, [], 0),
+            ("new spool, stall", spool, {}, ["--fail-load", "1"], 99),
+            ("eject", [("IFS_EJECT", {"SLOT": 2})], {}, [], 99),
+            ("eject, stall", [("IFS_EJECT", {"SLOT": 2})], {},
+             ["--fail-unload", "1"], 99),
+            ("feed", [("IFS_FEED", {"CHANNEL": 2, "LENGTH": 300}),
+                      ("IFS_FEED", {"CHANNEL": 3, "SPEED": 2400})], {}, [],
+             [.5, .5, .9, .5, .5, .9])):
+        log, st, wire = run_case(None, args, steps, dict(head, **opts), after)
+        seen[name] = " | ".join(w[3:] for w in wire if w.startswith("-> ")
+                                and w != "-> F13")
+    def setup(mod):
+        mod.lanes = Lanes({2: 0.}, 45.)
+        mod.lanes.install(mod)
+        inlets(mod, (1, 2))
+        mod._presence_event(0.)
+    def park(mod):
+        mod.lanes.tips[2] = 0.
+    for name, steps in (
+            ("MCU new spool", [("IFS_PREFEED", {"CHANNEL": 2})]),
+            ("MCU load", [("IFS_SWAP", {"CHANNEL": 2})]),
+            ("MCU eject", [("IFS_EJECT", {"SLOT": 2})]),
+            ("MCU feed", [("IFS_FEED", {"CHANNEL": 2}), park,
+                          ("IFS_FEED", {"CHANNEL": 2, "SPEED": 3000})])):
+        log = run_mcu([setup] + steps, dict(
+            head, mode="mcu", push_length=10, eject_length=60))[0]
+        seen[name] = " | ".join(
+            line.split("MOVE=")[1].replace("SPEED=", "").rsplit(" ACCEL", 1)[0]
+            for e in log if e[0] == "gcode" for line in e[1].split("\n")
+            if "ifs_feeder MOVE=" in line)
+    for name in seen:
+        ok &= check("no tuning, no set speed: %s as v1.3.1" % (name,),
+                    seen[name] == STANDARD_MOVES.get(name))
+    return ok
+
+class LateSensor:
+    """A toolhead sensor whose reading comes LATE seconds after the fact."""
+    def __init__(self, react, adc, late):
+        self.react, self.adc, self.late, self.since = react, adc, late, None
+    def get_last_value(self):
+        now = self.react.monotonic()
+        on = self.adc.get_last_value()[1] == .9
+        if not on:
+            self.since = None
+        elif self.since is None:
+            self.since = now
+        return now, .9 if on and now >= self.since + self.late else .5
+
+def feed_faults():
+    """The ways a fast feed goes wrong (the review of the load and unload
+    speeds, 2027-01-01)"""
+    ok = True
+    head = {"head_sensor": "temperature_sensor filamentValue",
+            "purge_rounds": 1, "load_timeout": 15, "unload_timeout": 15}
+    def serial(steps, saved, opts=None, args=(), **kw):
+        """(wire without the F13 polls, console lines, log, ifs)"""
+        log, st, wire = run_case(
+            None, list(args), steps, dict(head, **(opts or {})),
+            objects={"save_variables": SaveVariables(saved)}, **kw)
+        return ([w[3:] for w in wire if w.startswith("-> ") and w != "-> F13"],
+                [e[1] for e in log if e[0] == "info"], log, run_case.mod)
+    def ready(*before):
+        return [("IFS_SEND", {"CMD": "F23 C%d" % (c,)}) for c in (1, 3, 4)] \
+            + list(before) + [("@ready", {})]
+    def sent(wire, *names):
+        return [w for w in wire if w.split()[0] in names]
+    def no_tries(said):
+        return not any("feeding on" in s or "failed" in s for s in said)
+
+    # 1. Another slot's strand in the toolhead: nothing but the IFS ends the
+    # feed, and the strand jams on it where the tubes meet (100 mm)
+    wire, said, log, mod = serial(ready(), {"ifs_speed": 2400.}, physics=[
+        "--tips", "300,0,0,0", "--sensor-dist", "200", "--merge", "100"])
+    ok &= check("new spool, another one in the toolhead: standard speed, "
+                "one push",
+                sent(wire, "F10") == ["F10 C2 L600 S1200"]
+                and not any("feeding on" in s for s in said)
+                and any("1200 mm/min through the tube (standard)" in s
+                        for s in said))
+
+    # 2, 7. MCU mode
+    def mcu(steps, saved, tips, sensor, opts=None):
+        def setup(mod):
+            mod.lanes = Lanes(tips, sensor)
+            mod.lanes.install(mod)
+            inlets(mod, (1, 2))
+            mod._presence_event(0.)
+        log, mod, feeder, selector, st = run_mcu(
+            [setup] + steps, dict(head, mode="mcu", push_length=10,
+                                  prefeed_backoff=0., **(opts or {})),
+            objects={"save_variables": SaveVariables(saved)})
+        return ([float(e[1].split("SPEED=")[1].split()[0]) for e in log
+                 if e[0] == "gcode" and "ifs_feeder MOVE=" in e[1]],
+                [e[1] for e in log if e[0] == "info"], log, mod)
+    over = []
+    mcu([lambda mod: mod._clear_inserted(2), ("IFS_FEED", {"CHANNEL": 2}),
+         lambda mod: (mod.lanes.update(), over.append(mod.lanes.tips[2]))],
+        {"ifs_set_speed_tube": 3000., "ifs_load_dist_2": 200.}, {2: 0.}, 60.)
+    ok &= check("MCU, a measured slot that is there early: stops within "
+                "25 mm of the sensor (%.0f)" % (over[0] - 60.,),
+                60. <= over[0] <= 85.)
+    tuned = {"ifs_speed": 2400.}
+    for what, steps, saved, want in (
+            ("new spool", [("IFS_PREFEED", {"CHANNEL": 2})], tuned, {20.}),
+            ("new spool, set", [("IFS_PREFEED", {"CHANNEL": 2})],
+             {"ifs_set_speed_tube": 2400.}, {40.}),
+            ("eject", [("IFS_EJECT", {"SLOT": 2})], tuned, {20.}),
+            ("slot not measured", [
+                lambda mod: mod._clear_inserted(2),
+                ("IFS_FEED", {"CHANNEL": 2})], tuned, {20.}),
+            ("measured slot", [
+                lambda mod: mod._clear_inserted(2),
+                ("IFS_FEED", {"CHANNEL": 2})],
+             dict(tuned, ifs_load_dist_2=60.), {40., 20.}),
+            ("slot not measured, set", [("IFS_FEED", {"CHANNEL": 2})],
+             {"ifs_set_speed_tube": 2400.}, {40.})):
+        speeds, said, log, mod = mcu(steps, saved, {2: 0.}, 60.,
+                                     {"eject_length": 60.})
+        ok &= check("MCU, tuned on stock firmware: %s at %s mm/s" % (
+                        what, sorted(want)), set(speeds) == want)
+
+    # 3. The way back through the tube stalls above 2000
+    for what, steps, tail, tip in (
+            ("unload", [("IFS_SET_CHANNEL", {"CHANNEL": 1}),
+                        ("IFS_UNLOAD", {})], "C1 L70", 65),
+            ("eject", [("IFS_EJECT", {"SLOT": 1})], "C1 L100", 40)):
+        wire, said, log, mod = serial(
+            steps, {"ifs_set_speed_tube": 3000.}, {"eject_length": 100.},
+            ["--max-speed", "2000"], physics=["--tips", "%d,0,0,0" % (tip,)])
+        back = sent(wire, "F11", "F15")
+        ok &= check("%s that stalls at the set speed: F15, once more at 1200"
+                    % (what,), back[-3:] == [
+                        "F11 %s S3000" % (tail,), "F15", "F11 %s S1200" % tail]
+                    and ("ok", steps[-1][0]) in log and not mod.tube_blocked
+                    and "IFS: slot 1 stalled at 3000 mm/min on its way back, "
+                    "pulling again at 1200" in said)
+
+    # 4. The gears 15 mm behind the sensor, which reads 0.4 s late: the IFS
+    # stalls before the stop. Its fault read first, or the sensor
+    for what, poll in (("fault", .05), ("sensor", 3.)):
+        def late(mod):
+            adc = mod.printer.objects["query_adc"].adc
+            name = "temperature_sensor filamentValue"
+            adc[name] = LateSensor(mod.reactor, adc[name], .4)
+        wire, said, log, mod = serial(
+            ready(late), {"ifs_set_speed_tube": 3000.},
+            {"poll_interval": poll}, physics=["--sensor-dist", "60"],
+            gears=75.)
+        ok &= check("new spool, stalled at the gears, %s first: reached, F15, "
+                    "backed off" % (what,),
+                    sent(wire, "F10") == ["F10 C2 L600 S3000"]
+                    and "F15" in wire and bool(sent(wire, "F11"))
+                    and all(w.endswith(" S1200") for w in sent(wire, "F11"))
+                    and wire[-2:] == ["F23 C2", "F39 C2"]
+                    and no_tries(said) and not mod.prefeed_short & 2)
+    # ... and without a stall: stopped at the sensor, no status asked first
+    log, st, wire = run_case(
+        None, [], ready(), dict(head, poll_interval=3.), objects={
+            "save_variables": SaveVariables({"ifs_set_speed_tube": 3000.})},
+        physics=["--sensor-dist", "60"])
+    asked = [w for w in wire if w.startswith("-> ")]
+    at = asked.index("-> F112")
+    ok &= check("fast new spool at the sensor: F112 is the next command",
+                asked[at - 2:at] == ["-> F10 C2 L600 S3000", "-> F13"])
+
+    # 5. A stall 20 mm in, 0.5 s at 2400: the time it stood isn't fed
+    wire, said, log, mod = serial(
+        ready(), {"ifs_speed": 2400.}, {"poll_interval": .3},
+        ["--max-speed", "1500"], physics=["--sensor-dist", "60"])
+    ok &= check("new spool that stalls: the rest is no shorter than it is",
+                sent(wire, "F10")[1].endswith(" S1200")
+                and float(sent(wire, "F10")[1].split()[2][1:]) >= 580.)
+
+    # 6. load_retries: 0
+    for part, saved in (("all the way", {}), ("first part",
+                                              {"ifs_load_dist_2": 200.})):
+        wire, said, log, mod = serial(
+            [("IFS_SEND", {"CMD": "F23 C2"}), ("IFS_FEED", {"CHANNEL": 2})],
+            dict(saved, ifs_set_speed_tube=1800.), {"load_retries": 0},
+            ["--fail-load", "1"], head_after=[.5] * 3 + [.9])
+        ok &= check("load_retries 0, a fast try fails (%s): one at 1200" % (
+                        part,),
+                    [w.split()[3] for w in sent(wire, "F10")]
+                    == ["S1800", "S1200"] and ("ok", "IFS_FEED") in log
+                    and any("at 1200 mm/min (1 of 1)" in s for s in said))
+
+    # 8. Tuned with a low load_speed: never slower than the options
+    for what, steps, want in (
+            ("new spool", ready(), ["F10 C2 L600 S1200"]),
+            ("eject", [("IFS_EJECT", {"SLOT": 2})], ["F11 C2 L1000 S1200"])):
+        wire, said, log, mod = serial(steps, {"ifs_speed": 300.},
+                                      {"prefeed_backoff": 0.}, head_after=99)
+        ok &= check("tuned to 300: %s at the standard speed" % (what,),
+                    sent(wire, "F10", "F11") == want
+                    and any("1200 mm/min" in s and "(standard)" in s
+                            for s in said))
     return ok
 
 def print_faults(serial):
